@@ -32,7 +32,7 @@ fn dll_path() -> PathBuf {
         .skip(1)
         .map(|d| d.join("zcopier_shell.dll"))
         .find(|p| p.exists())
-        .unwrap_or_else(|| panic!("zcopier_shell.dll non trovata sopra {}", exe.display()))
+        .unwrap_or_else(|| panic!("zcopier_shell.dll non trovata sopra {}: esegui `cargo build -p zcopier_shell` e imposta ZCOPIER_SHELL_DLL", exe.display()))
 }
 
 fn load() -> HMODULE {
