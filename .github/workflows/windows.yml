@@ -68,11 +68,17 @@ jobs:
           $holder = Start-Process pwsh -PassThru -ArgumentList "-NoProfile", "-File", $holderScript, $dll.FullName
           Start-Sleep 5
           if ($holder.HasExited) { throw "Il processo di prova non ha caricato la DLL" }
+          $before = (Get-Item $dll.FullName).LastWriteTimeUtc
+          (Get-Item $dll.FullName).LastWriteTimeUtc = [datetime]::UtcNow.AddDays(-1) # mark the old copy
+          $sw = [Diagnostics.Stopwatch]::StartNew()
           $p = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
-          Get-ChildItem $dll.DirectoryName | Format-Table Name, Length
+          Write-Host "Reinstallazione: exit $($p.ExitCode) in $($sw.Elapsed.TotalSeconds) s"
+          Get-ChildItem $dll.DirectoryName | Format-Table Name, Length, LastWriteTimeUtc
+          (Get-Process -Id $holder.Id).Modules | Where-Object ModuleName -like "zcopier*" | Format-Table ModuleName, FileName
+          Write-Host "Data DLL prima: $before"
           if ($p.ExitCode -ne 0) { throw "Reinstallazione fallita: $($p.ExitCode)" }
           if (-not (Test-Path $dll.FullName)) { throw "La nuova DLL manca" }
-          if (-not (Get-ChildItem $dll.DirectoryName -Filter "zcopier_shell.*.old")) { throw "La DLL in uso non e' stata spostata" }
+          if ((Get-Item $dll.FullName).LastWriteTimeUtc -lt [datetime]::UtcNow.AddHours(-12)) { throw "La DLL non e' stata sostituita" }
           Stop-Process $holder -Force
 
       - uses: actions/upload-artifact@v4
