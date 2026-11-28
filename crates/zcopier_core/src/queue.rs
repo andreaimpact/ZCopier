@@ -70,11 +70,39 @@ impl SpeedMeter {
     }
 }
 
+/// The volume a path lives on: `c:` or `\\server\share` on Windows,
+/// the first directory elsewhere (good enough for tests).
+fn disk_of(p: &std::path::Path) -> String {
+    use std::path::Component;
+    for c in p.components() {
+        match c {
+            Component::Prefix(pre) => {
+                let s = pre.as_os_str().to_string_lossy().to_lowercase();
+                // \\?\C: and C: are the same disk.
+                return s.trim_start_matches(r"\\?\").trim_start_matches(r"unc\").trim_start_matches('\\').to_string();
+            }
+            Component::Normal(n) => return n.to_string_lossy().to_lowercase(),
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn disks_of(spec: &JobSpec) -> Vec<String> {
+    let mut v: Vec<String> = spec.sources.iter().map(|s| disk_of(s)).collect();
+    v.push(disk_of(&spec.dest));
+    v.sort();
+    v.dedup();
+    v
+}
+
 struct State {
     jobs: Vec<Job>,
     next_id: u64,
     paused: bool,
     max_parallel: usize,
+    /// Start a job beyond `max_parallel` when none of its disks is busy.
+    parallel_by_disk: bool,
     version: u64,
     shutdown: bool,
     /// When the queue last went from idle to busy, and how long the last busy stretch took.
@@ -116,6 +144,7 @@ impl Queue {
                 next_id: 1,
                 paused: false,
                 max_parallel: 1,
+                parallel_by_disk: false,
                 version: 0,
                 shutdown: false,
                 busy_since: None,
@@ -152,7 +181,17 @@ impl Queue {
                         return;
                     }
                     let free = !st.paused && st.running_count() < st.max_parallel;
-                    if let Some(job) = st.jobs.iter_mut().find(|j| j.status == JobStatus::Queued && (free || j.force)) {
+                    // Disks the running jobs read from or write to.
+                    let busy: Vec<String> = if st.parallel_by_disk && !st.paused {
+                        st.jobs.iter().filter(|j| j.status == JobStatus::Running).flat_map(|j| disks_of(&j.spec)).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let by_disk = st.parallel_by_disk && !st.paused;
+                    if let Some(job) = st.jobs.iter_mut().find(|j| {
+                        j.status == JobStatus::Queued
+                            && (free || j.force || (by_disk && disks_of(&j.spec).iter().all(|d| !busy.contains(d))))
+                    }) {
                         {
                             job.status = JobStatus::Running;
                             job.force = false;
@@ -442,6 +481,13 @@ impl Queue {
     pub fn clear_finished(&self) {
         let mut st = self.lock();
         st.jobs.retain(|j| !j.status.is_finished());
+        self.changed(st);
+    }
+
+    /// Jobs on disks no running job uses start right away, in parallel.
+    pub fn set_parallel_by_disk(&self, on: bool) {
+        let mut st = self.lock();
+        st.parallel_by_disk = on;
         self.changed(st);
     }
 
@@ -814,5 +860,56 @@ mod tests {
         assert_eq!(snap.overall, None);
         assert!(snap.elapsed_secs.is_some(), "keeps the last busy time");
         assert!(snap.jobs.iter().all(|j| j.elapsed_secs.is_some()));
+    }
+
+    fn on_disks(src: &str, dest: &str) -> JobSpec {
+        JobSpec {
+            kind: JobKind::Copy,
+            sources: vec![PathBuf::from(src)],
+            dest: PathBuf::from(dest),
+            conflict: ConflictPolicy::Rename,
+            clear_clipboard: false,
+        }
+    }
+
+    #[test]
+    fn different_disks_run_in_parallel_when_asked() {
+        let q = Queue::new(Fake { steps: 30, fail_on: None });
+        q.set_parallel_by_disk(true);
+        let a = q.add(on_disks("/c/foto", "/e/backup"));
+        let b = q.add(on_disks("/d/video", "/f/archivio"));
+        let c = q.add(on_disks("/c/altro", "/g/x")); // shares disk c with a
+        wait_for(&q, a, JobStatus::Running);
+        wait_for(&q, b, JobStatus::Running);
+        assert_eq!(status(&q, c), Some(JobStatus::Queued), "same disk as a running job: waits");
+        wait_for(&q, a, JobStatus::Done);
+        wait_for(&q, c, JobStatus::Done);
+    }
+
+    #[test]
+    fn same_disks_wait_without_the_option() {
+        let q = Queue::new(Fake { steps: 20, fail_on: None });
+        let a = q.add(on_disks("/c/foto", "/e/backup"));
+        let b = q.add(on_disks("/d/video", "/f/archivio"));
+        wait_for(&q, a, JobStatus::Running);
+        thread::sleep(Duration::from_millis(60));
+        assert_eq!(status(&q, b), Some(JobStatus::Queued));
+        wait_for(&q, b, JobStatus::Done);
+    }
+
+    #[test]
+    fn disk_names() {
+        assert_eq!(disk_of(std::path::Path::new("/c/foto")), "c");
+        assert_eq!(disks_of(&on_disks("/c/a", "/c/b")), vec!["c".to_string()]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_disk_names() {
+        use std::path::Path;
+        assert_eq!(disk_of(Path::new(r"C:\Foto")), "c:");
+        assert_eq!(disk_of(Path::new(r"\\?\c:\Foto")), "c:");
+        assert_eq!(disk_of(Path::new(r"\\nas\foto\2026")), r"nas\foto");
+        assert_eq!(disk_of(Path::new(r"\\?\UNC\nas\foto\2026")), r"nas\foto");
     }
 }

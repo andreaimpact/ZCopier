@@ -23,6 +23,39 @@
       <button id="btn-settings" class="icon" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
     </div>
   </header>
+  <!-- Compact view: whole queue, current job, collapsible list of the rest -->
+  <section id="mini" class="mini" aria-label="Vista compatta">
+    <div class="mini-head">
+      <span class="logo small" aria-hidden="true"></span>
+      <span class="mini-sum" id="mini-sum"></span>
+      <div class="mini-actions">
+        <button class="ib" id="mini-new" data-icon="plus" title="Nuovo job" aria-label="Nuovo job"></button>
+        <button class="ib" id="mini-pause-all" data-icon="pause" title="Pausa coda" aria-label="Pausa coda"></button>
+        <button class="ib" id="mini-expand" data-icon="expand" title="Vista estesa" aria-label="Vista estesa"></button>
+        <button class="ib" id="mini-settings" data-icon="gear" title="Impostazioni" aria-label="Impostazioni"></button>
+      </div>
+    </div>
+    <div class="mini-block" id="mini-total">
+      <div class="mini-line"><b>Totale</b><span class="mini-pct" id="mini-total-pct"></span></div>
+      <div class="progress mini-progress"><div class="fill" id="mini-total-fill"></div></div>
+      <div class="mini-meta" id="mini-total-meta"></div>
+    </div>
+    <div class="mini-block" id="mini-job">
+      <div class="mini-line">
+        <span class="mini-job-title" id="mini-job-title"></span>
+        <span class="mini-pct" id="mini-job-pct"></span>
+        <button class="ib" id="mini-job-pause" data-icon="pause" title="Pausa" aria-label="Pausa"></button>
+        <button class="ib" id="mini-job-cancel" data-icon="stop" title="Annulla il job" aria-label="Annulla il job"></button>
+      </div>
+      <div class="progress mini-progress"><div class="fill" id="mini-job-fill"></div></div>
+      <div class="mini-meta" id="mini-job-meta"></div>
+    </div>
+    <details id="mini-queue" class="mini-queue">
+      <summary id="mini-queue-sum"></summary>
+      <ol id="mini-list"></ol>
+    </details>
+  </section>
+
   <section class="qpanel" id="qpanel" hidden aria-label="Avanzamento di tutta la coda">
     <div class="qhead">
       <span class="qtitle">Tutta la coda</span>
@@ -103,6 +136,7 @@
         <option value="3">3</option>
         <option value="4">4</option>
       </select>
+      <label class="check"><input type="checkbox" id="set-by-disk"> Avvia subito, in parallelo, i job su dischi diversi da quelli già in uso</label>
       <h3>Avvio e chiusura</h3>
       <label class="check"><input type="checkbox" id="set-autostart"> Avvia Zcopier con Windows (ridotto nell'area di notifica)</label>
       <label class="check"><input type="checkbox" id="set-tray"> Chiudendo la finestra, riducila nell'area di notifica invece di uscire</label>
@@ -179,7 +213,6 @@
             <span class="bar-pct file-pct"></span>
           </div>
         </div>
-        <div class="cline muted"></div>
         <div class="stats">
           <span class="files"></span>
           <span class="bytes"></span>

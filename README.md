@@ -22,7 +22,11 @@ copia in parallelo con concorrenza regolata in automatico sul tipo di disco
 - **Avanzamento**: per ogni job due barre (job e file corrente), file, byte, velocità,
   tempo trascorso e rimanente, errori per file. In alto una barra per **tutta la coda**
   con tempo trascorso e rimanente complessivi; la stessa barra sul pulsante della barra delle applicazioni.
-- **Modalità compatta**: pulsante **Compatta** per vedere ogni job su una riga con le due barre e i tasti.
+- **Vista compatta**: il pulsante **Compatta** riduce la finestra a due barre, totale della coda e job in corso,
+  con pulsanti a icona e la coda dei job rimanenti (chiusa di default, si apre con un clic).
+  La scelta resta salvata.
+- **Dischi in parallelo** (opzione): i job su dischi diversi da quelli già in uso partono subito,
+  senza aspettare il loro turno.
 - **Più destinazioni**: nel nuovo job (e in "Copia con Zcopier…" da Esplora risorse) puoi scegliere
   più cartelle: Zcopier crea un job per destinazione e li esegue in parallelo.
 - **Mini grafico della velocità**: mentre copia, passando il mouse sul pulsante di Zcopier
