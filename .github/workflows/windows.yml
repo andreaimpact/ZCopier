@@ -13,9 +13,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Build the shell extension for the COM test
+        run: cargo build -p zcopier_shell
+
       - name: Test (queue, engine on NTFS, shell extension via COM)
         env:
           ZCOPIER_TEST_REGISTER: "1"
+          ZCOPIER_SHELL_DLL: ${{ github.workspace }}\target\debug\zcopier_shell.dll
         run: cargo test --workspace
 
       - name: Build release
