@@ -2,10 +2,10 @@
 //!
 //! One DLL, two COM classes:
 //! * `CLSID_CONTEXT_MENU`: right-click on files, folders, drives and folder
-//!   background. Adds a "Zcopier" submenu (Copy to..., Move to..., Paste here)
-//!   and "Paste with Zcopier" on the folder background.
+//!   background. Adds a "Zcopier" submenu (queue a copy/move to..., copy to...
+//!   at the top of the queue, paste here) and paste items on the folder background.
 //! * `CLSID_DRAG_DROP`: right-button drag and drop. Adds "Copy here with
-//!   Zcopier" and "Move here with Zcopier" to the menu Explorer shows on drop.
+//!   Zcopier" (end or top of the queue) and "Move here" to the menu shown on drop.
 //!
 //! Commands never copy anything inside Explorer: they write a job file and
 //! start `zcopier.exe --job <file>` (located next to this DLL), which adds the
@@ -251,50 +251,79 @@ impl IClassFactory_Impl for Factory_Impl {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
-    /// Copy the selection to a folder the app asks for.
+    /// Copy the selection to a folder the app asks for (end of the queue).
     CopyTo,
+    /// Same, but the job goes to the top of the queue and runs next.
+    CopyToTop,
     MoveTo,
+    MoveToTop,
     /// Paste the clipboard into the selected folder.
     PasteInto,
+    PasteIntoTop,
     /// Paste the clipboard into the current folder (background menu).
     PasteHere,
+    PasteHereTop,
     /// Right-drag drop targets.
     CopyHere,
+    CopyHereTop,
     MoveHere,
+    MoveHereTop,
 }
 
 impl Command {
+    fn top(&self) -> bool {
+        matches!(
+            self,
+            Command::CopyToTop | Command::MoveToTop | Command::PasteIntoTop | Command::PasteHereTop | Command::CopyHereTop | Command::MoveHereTop
+        )
+    }
+
     fn label(&self, clipboard_is_move: bool) -> &'static str {
+        let m = clipboard_is_move;
         match self {
-            Command::CopyTo => "Copia in... con Zcopier",
-            Command::MoveTo => "Sposta in... con Zcopier",
-            Command::PasteInto if clipboard_is_move => "Sposta qui dentro con Zcopier",
-            Command::PasteInto => "Incolla qui dentro con Zcopier",
-            Command::PasteHere if clipboard_is_move => "Incolla (sposta) con Zcopier",
-            Command::PasteHere => "Incolla con Zcopier",
-            Command::CopyHere => "Copia qui con Zcopier",
-            Command::MoveHere => "Sposta qui con Zcopier",
+            Command::CopyTo => "Accoda: copia in...",
+            Command::MoveTo => "Accoda: sposta in...",
+            Command::CopyToTop => "In cima alla coda: copia in...",
+            Command::MoveToTop => "In cima alla coda: sposta in...",
+            Command::PasteInto if m => "Accoda: sposta qui dentro",
+            Command::PasteInto => "Accoda: incolla qui dentro",
+            Command::PasteIntoTop if m => "In cima alla coda: sposta qui dentro",
+            Command::PasteIntoTop => "In cima alla coda: incolla qui dentro",
+            Command::PasteHere if m => "Accoda a Zcopier: sposta qui",
+            Command::PasteHere => "Accoda a Zcopier: incolla qui",
+            Command::PasteHereTop if m => "Zcopier, in cima alla coda: sposta qui",
+            Command::PasteHereTop => "Zcopier, in cima alla coda: incolla qui",
+            Command::CopyHere => "Accoda a Zcopier: copia qui",
+            Command::MoveHere => "Accoda a Zcopier: sposta qui",
+            Command::CopyHereTop => "Copia qui",
+            Command::MoveHereTop => "Sposta qui",
         }
     }
 
     fn verb(&self) -> &'static str {
         match self {
             Command::CopyTo => "zcopier.copyto",
+            Command::CopyToTop => "zcopier.copyto.top",
             Command::MoveTo => "zcopier.moveto",
+            Command::MoveToTop => "zcopier.moveto.top",
             Command::PasteInto => "zcopier.pasteinto",
+            Command::PasteIntoTop => "zcopier.pasteinto.top",
             Command::PasteHere => "zcopier.paste",
+            Command::PasteHereTop => "zcopier.paste.top",
             Command::CopyHere => "zcopier.copyhere",
+            Command::CopyHereTop => "zcopier.copyhere.top",
             Command::MoveHere => "zcopier.movehere",
+            Command::MoveHereTop => "zcopier.movehere.top",
         }
     }
 
     fn help(&self) -> &'static str {
+        if self.top() {
+            return "Aggiunge il job in cima alla coda di Zcopier: parte appena finisce quello in corso";
+        }
         match self {
-            Command::CopyTo => "Aggiunge una copia alla coda di Zcopier",
-            Command::MoveTo => "Aggiunge uno spostamento alla coda di Zcopier",
-            Command::PasteInto | Command::PasteHere => "Incolla gli elementi copiati usando la coda di Zcopier",
-            Command::CopyHere => "Copia gli elementi trascinati usando Zcopier",
-            Command::MoveHere => "Sposta gli elementi trascinati usando Zcopier",
+            Command::MoveTo | Command::MoveHere => "Aggiunge uno spostamento in fondo alla coda di Zcopier",
+            _ => "Aggiunge il job in fondo alla coda di Zcopier",
         }
     }
 }
@@ -438,9 +467,10 @@ impl IContextMenu_Impl for Extension_Impl {
         unsafe {
             match self.mode {
                 Mode::DragDrop => {
-                    if st.files.is_empty() || st.folder.is_none() || max < 2 {
+                    if st.files.is_empty() || st.folder.is_none() || max < 4 {
                         return menu_result(0);
                     }
+                    // Accoda (copy, move) as direct items; "top of the queue" in a submenu.
                     let mut pos = indexmenu;
                     for cmd in [Command::CopyHere, Command::MoveHere] {
                         let label = wide(cmd.label(false));
@@ -448,22 +478,33 @@ impl IContextMenu_Impl for Extension_Impl {
                         st.commands.push(cmd);
                         pos += 1;
                     }
-                    InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null())?;
+                    let sub = CreatePopupMenu()?;
+                    for cmd in [Command::CopyHereTop, Command::MoveHereTop] {
+                        let label = wide(cmd.label(false));
+                        AppendMenuW(sub, MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
+                        st.commands.push(cmd);
+                    }
+                    InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, w!("Zcopier, in cima alla coda"))?;
+                    InsertMenuW(hmenu, pos + 1, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null())?;
                 }
                 Mode::ContextMenu => {
                     if st.files.is_empty() {
                         // Folder background: only paste makes sense.
-                        if st.folder.is_none() || !clipboard_has_files() || max < 1 {
+                        if st.folder.is_none() || !clipboard_has_files() || max < 2 {
                             return menu_result(0);
                         }
-                        let label = wide(Command::PasteHere.label(clipboard_is_move()));
-                        InsertMenuW(hmenu, indexmenu, MF_BYPOSITION | MF_STRING, idcmdfirst as usize, PCWSTR(label.as_ptr()))?;
-                        st.commands.push(Command::PasteHere);
+                        let is_move = clipboard_is_move();
+                        for (pos, cmd) in (indexmenu..).zip([Command::PasteHere, Command::PasteHereTop]) {
+                            let label = wide(cmd.label(is_move));
+                            InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
+                            st.commands.push(cmd);
+                        }
                     } else {
-                        let mut wanted = vec![Command::CopyTo, Command::MoveTo];
+                        let mut wanted = vec![Command::CopyTo, Command::MoveTo, Command::CopyToTop, Command::MoveToTop];
                         let single_dir = st.files.len() == 1 && st.files[0].is_dir();
                         if single_dir && clipboard_has_files() {
                             wanted.push(Command::PasteInto);
+                            wanted.push(Command::PasteIntoTop);
                         }
                         if (wanted.len() as u32) > max {
                             return menu_result(0);
@@ -471,6 +512,9 @@ impl IContextMenu_Impl for Extension_Impl {
                         let is_move = wanted.contains(&Command::PasteInto) && clipboard_is_move();
                         let sub = CreatePopupMenu()?;
                         for cmd in wanted {
+                            if matches!(cmd, Command::CopyToTop | Command::PasteInto) {
+                                AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null())?;
+                            }
                             let label = wide(cmd.label(is_move));
                             AppendMenuW(sub, MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
                             st.commands.push(cmd);
@@ -497,15 +541,17 @@ impl IContextMenu_Impl for Extension_Impl {
             st.commands.iter().copied().find(|c| c.verb() == verb)
         };
         let Some(cmd) = cmd else { return Err(E_FAIL.into()) };
+        let top = cmd.top();
         let job = match cmd {
-            Command::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false },
-            Command::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false },
-            Command::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false },
-            Command::MoveHere => Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false },
-            Command::PasteInto | Command::PasteHere => {
-                let dest = if cmd == Command::PasteInto { st.files.first().cloned() } else { st.folder.clone() };
+            Command::CopyTo | Command::CopyToTop => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, top },
+            Command::MoveTo | Command::MoveToTop => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, top },
+            Command::CopyHere | Command::CopyHereTop => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, top },
+            Command::MoveHere | Command::MoveHereTop => Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, top },
+            Command::PasteInto | Command::PasteIntoTop | Command::PasteHere | Command::PasteHereTop => {
+                let into = matches!(cmd, Command::PasteInto | Command::PasteIntoTop);
+                let dest = if into { st.files.first().cloned() } else { st.folder.clone() };
                 let Some((sources, is_move)) = read_clipboard() else { return Err(E_FAIL.into()) };
-                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move }
+                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, top }
             }
         };
         launch(&job).map_err(|_| Error::from(E_FAIL))
@@ -535,6 +581,7 @@ struct Job {
     dest: Option<PathBuf>,
     sources: Vec<PathBuf>,
     clear_clipboard: bool,
+    top: bool,
 }
 
 /// Same format as `zcopier_core::jobfile` (kept dependency-free here on purpose).
@@ -547,6 +594,9 @@ fn job_text(job: &Job) -> String {
     }
     if job.clear_clipboard {
         s.push_str("clear-clipboard=1\n");
+    }
+    if job.top {
+        s.push_str("position=top\n");
     }
     for src in &job.sources {
         s.push_str(&format!("src={}\n", src.display()));

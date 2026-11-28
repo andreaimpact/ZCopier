@@ -219,6 +219,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .sources li.placeholder { color: var(--muted); }
 .sources button { padding: 0 6px; }
 .error { color: var(--danger); margin: 10px 0 0; }
+.check { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 13px; cursor: pointer; }
+.check input { margin: 3px 0 0; accent-color: var(--accent); }
 
 .toast {
   position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);

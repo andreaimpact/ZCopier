@@ -1,4 +1,4 @@
-//! Turning the Explorer integration on and off from the app.
+//! Turning the Explorer integration and the start with Windows on and off.
 //!
 //! The extension lives in `zcopier_shell.dll` next to `zcopier.exe`.
 //! `regsvr32` calls its `DllRegisterServer`, which writes only under
@@ -49,6 +49,32 @@ mod imp {
         ShellStatus { dll_found: dll.exists(), installed: registered, dll_path: dll.display().to_string() }
     }
 
+    const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+    fn reg(args: &[&str]) -> bool {
+        Command::new("reg").args(args).creation_flags(CREATE_NO_WINDOW).output().map(|o| o.status.success()).unwrap_or(false)
+    }
+
+    pub fn autostart_enabled() -> bool {
+        reg(&["query", RUN_KEY, "/v", "Zcopier"])
+    }
+
+    /// Starts Zcopier at login, hidden (`--minimized`), for the current user only.
+    pub fn set_autostart(on: bool) -> Result<(), String> {
+        let ok = if on {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let value = format!("\"{}\" --minimized", exe.display());
+            reg(&["add", RUN_KEY, "/v", "Zcopier", "/t", "REG_SZ", "/d", &value, "/f"])
+        } else {
+            !autostart_enabled() || reg(&["delete", RUN_KEY, "/v", "Zcopier", "/f"])
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err("Non riesco a modificare l'avvio automatico nel registro.".into())
+        }
+    }
+
     pub fn set_installed(install: bool) -> Result<(), String> {
         let dll = dll_path();
         if !dll.exists() {
@@ -79,6 +105,14 @@ mod imp {
     pub fn set_installed(_install: bool) -> Result<(), String> {
         Err("L'integrazione con Esplora risorse esiste solo su Windows.".into())
     }
+
+    pub fn autostart_enabled() -> bool {
+        false
+    }
+
+    pub fn set_autostart(_on: bool) -> Result<(), String> {
+        Err("L'avvio automatico esiste solo su Windows.".into())
+    }
 }
 
-pub use imp::{set_installed, status};
+pub use imp::{autostart_enabled, set_autostart, set_installed, status};

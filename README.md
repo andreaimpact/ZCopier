@@ -20,15 +20,23 @@ copia in parallelo con concorrenza regolata in automatico sul tipo di disco
   Tra volumi diversi copia, verifica la dimensione e solo dopo cancella l'origine.
 - **Avanzamento**: file, byte, velocità, tempo stimato, file corrente, errori per file,
   barra di avanzamento anche sul pulsante della barra delle applicazioni.
+- **Mini grafico della velocità**: mentre copia, passando il mouse sul pulsante di Zcopier
+  nella barra delle applicazioni l'anteprima mostra il grafico velocità/avanzamento con
+  percentuale, velocità e tempo rimanente.
+- **Area di notifica**: chiudendo la finestra Zcopier resta nell'area di notifica (opzione),
+  con menu Apri / Pausa coda / Esci e avanzamento nel tooltip. Opzione per avviarlo con Windows.
 
 ## Integrazione con Esplora risorse
 
-| Dove | Voce |
+Ogni voce esiste in due versioni: **Accoda** (in fondo alla coda) e **In cima alla coda**
+(parte appena finisce il job in corso), sia per la copia sia per lo spostamento.
+
+| Dove | Voci |
 | --- | --- |
-| Tasto destro su file, cartelle, unità | **Zcopier → Copia in… / Sposta in…** (chiede la destinazione) |
-| Tasto destro su una cartella, dopo Ctrl+C o Ctrl+X | **Zcopier → Incolla qui dentro** |
-| Tasto destro sullo sfondo di una cartella, dopo Ctrl+C o Ctrl+X | **Incolla con Zcopier** |
-| Trascinamento col **tasto destro**, al rilascio | **Copia qui con Zcopier / Sposta qui con Zcopier** |
+| Tasto destro su file, cartelle, unità | sottomenu **Zcopier**: Accoda: copia in… / sposta in…, In cima alla coda: copia in… / sposta in… (chiedono la destinazione) |
+| Tasto destro su una cartella, dopo Ctrl+C o Ctrl+X | nello stesso sottomenu: Accoda / In cima alla coda: incolla qui dentro |
+| Tasto destro sullo sfondo di una cartella, dopo Ctrl+C o Ctrl+X | **Accoda a Zcopier: incolla qui**, **Zcopier, in cima alla coda: incolla qui** (spostano se avevi fatto Ctrl+X) |
+| Trascinamento col **tasto destro**, al rilascio | **Accoda a Zcopier: copia qui / sposta qui**, sottomenu **Zcopier, in cima alla coda** con Copia qui / Sposta qui |
 
 L'estensione è registrata solo per l'utente corrente (HKCU), senza permessi di amministratore,
 e non esegue copie dentro Esplora risorse: passa il lavoro a `zcopier.exe`, che lo aggiunge alla coda
@@ -47,8 +55,9 @@ L'integrazione si può attivare e disattivare anche dall'app: **⚙ Impostazioni
 Riga di comando:
 
 ```text
-zcopier.exe copy [--conflict rename|skip|overwrite|overwrite-if-newer] <sorgenti...> <destinazione>
-zcopier.exe move [--ask-dest] <sorgenti...>
+zcopier.exe copy [--conflict rename|skip|overwrite|overwrite-if-newer] [--top] <sorgenti...> <destinazione>
+zcopier.exe move [--ask-dest] [--top] <sorgenti...>
+zcopier.exe --minimized          (avvio ridotto, usato dall'avvio automatico)
 zcopier.exe --job <file.zcj>
 ```
 

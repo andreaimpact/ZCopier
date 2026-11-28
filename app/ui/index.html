@@ -31,7 +31,7 @@
       <h2>La coda è vuota</h2>
       <p>Trascina qui file o cartelle, usa <b>+ Nuovo job</b>, oppure in Esplora risorse
         fai clic destro e scegli <b>Zcopier</b>. Trascinando col tasto destro trovi
-        <b>Copia qui con Zcopier</b>.</p>
+        <b>Accoda a Zcopier</b> e <b>Zcopier, in cima alla coda</b>.</p>
     </div>
   </main>
 
@@ -58,6 +58,7 @@
       </div>
       <label class="field-label" for="new-conflict">Se un file esiste già</label>
       <select id="new-conflict"></select>
+      <label class="check"><input type="checkbox" id="new-top"> Metti in cima alla coda (parte appena finisce il job in corso)</label>
       <p id="new-error" class="error" hidden></p>
       <div class="row end">
         <button type="button" id="new-cancel">Annulla</button>
@@ -79,6 +80,9 @@
         <option value="3">3</option>
         <option value="4">4</option>
       </select>
+      <h3>Avvio e chiusura</h3>
+      <label class="check"><input type="checkbox" id="set-autostart"> Avvia Zcopier con Windows (ridotto nell'area di notifica)</label>
+      <label class="check"><input type="checkbox" id="set-tray"> Chiudendo la finestra, riducila nell'area di notifica invece di uscire</label>
       <h3>Esplora risorse</h3>
       <p id="shell-status" class="muted">Verifica in corso…</p>
       <div class="row">
@@ -95,10 +99,10 @@
   <dialog id="dlg-close">
     <form method="dialog">
       <h2>Ci sono trasferimenti in corso</h2>
-      <p>Se chiudi Zcopier adesso, i job in corso vengono interrotti e quelli in coda non partono.</p>
+      <p>Se esci da Zcopier adesso, i job in corso vengono interrotti e quelli in coda non partono.</p>
       <div class="row end">
         <button value="stay" class="primary">Resta aperto</button>
-        <button value="quit" class="danger" id="close-quit">Interrompi e chiudi</button>
+        <button value="quit" class="danger" id="close-quit">Interrompi ed esci</button>
       </div>
     </form>
   </dialog>

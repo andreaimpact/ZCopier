@@ -95,7 +95,7 @@ fn context_and_drag_drop_menus() {
         assert_eq!(GetMenuItemCount(menu), 1);
         let sub = GetSubMenu(menu, 0);
         assert!(!sub.is_invalid());
-        assert!(GetMenuItemCount(sub) >= 2);
+        assert_eq!(GetMenuItemCount(sub), 5); // 4 items + separator
         // CMF_DEFAULTONLY adds nothing.
         let empty = CreatePopupMenu().unwrap();
         cm.QueryContextMenu(empty, 0, 100, 200, 1).unwrap();
@@ -113,7 +113,8 @@ fn context_and_drag_drop_menus() {
         let menu = CreatePopupMenu().unwrap();
         let cm: IContextMenu = ext.cast().unwrap();
         cm.QueryContextMenu(menu, 0, 1, 0x7fff, 0).unwrap();
-        assert_eq!(GetMenuItemCount(menu), 3);
+        assert_eq!(GetMenuItemCount(menu), 4); // 2 items + submenu + separator
+        assert_eq!(GetMenuItemCount(GetSubMenu(menu, 2)), 2);
         let mut verb = [0u16; 64];
         cm.GetCommandString(0, 4 /* GCS_VERBW */, None, windows::core::PSTR(verb.as_mut_ptr() as *mut u8), 64).unwrap();
         let n = verb.iter().position(|&c| c == 0).unwrap();
