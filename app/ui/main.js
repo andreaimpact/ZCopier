@@ -271,6 +271,7 @@ async function openNewJob(sources = []) {
   const settings = await invoke("get_settings");
   fillConflictSelect($("#new-conflict"), settings.defaultConflict);
   $("#new-error").hidden = true;
+  $("#new-top").checked = false;
   renderSources();
   const dlg = $("#dlg-new");
   if (!dlg.open) dlg.showModal();
@@ -297,6 +298,7 @@ $("#form-new").onsubmit = async (e) => {
       sources: newSources,
       dest: $("#new-dest").value.trim(),
       conflict: $("#new-conflict").value,
+      top: $("#new-top").checked,
     });
     $("#dlg-new").close();
     refresh();
@@ -330,6 +332,8 @@ $("#btn-settings").onclick = async () => {
   const s = await invoke("get_settings");
   fillConflictSelect($("#set-conflict"), s.defaultConflict);
   $("#set-parallel").value = String(s.maxParallel);
+  $("#set-tray").checked = s.closeToTray;
+  $("#set-autostart").checked = await invoke("get_autostart");
   $("#dlg-settings").showModal();
   showShellStatus();
 };
@@ -337,7 +341,11 @@ $("#btn-settings").onclick = async () => {
 async function saveSettings() {
   try {
     await invoke("set_settings", {
-      settings: { defaultConflict: $("#set-conflict").value, maxParallel: Number($("#set-parallel").value) },
+      settings: {
+        defaultConflict: $("#set-conflict").value,
+        maxParallel: Number($("#set-parallel").value),
+        closeToTray: $("#set-tray").checked,
+      },
     });
   } catch (err) {
     toast(String(err));
@@ -345,6 +353,16 @@ async function saveSettings() {
 }
 $("#set-conflict").onchange = saveSettings;
 $("#set-parallel").onchange = saveSettings;
+$("#set-tray").onchange = saveSettings;
+$("#set-autostart").onchange = async () => {
+  const box = $("#set-autostart");
+  try {
+    box.checked = await invoke("set_autostart", { enabled: box.checked });
+  } catch (err) {
+    box.checked = !box.checked;
+    toast(String(err));
+  }
+};
 
 for (const [btn, install] of [["#shell-install", true], ["#shell-remove", false]]) {
   $(btn).onclick = async () => {
@@ -394,7 +412,8 @@ function fakeInvoke(cmd) {
       ],
     });
   }
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "rename", maxParallel: 1 });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "rename", maxParallel: 1, closeToTray: true });
+  if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "shell_status") return Promise.resolve({ dllFound: true, installed: false, dllPath: "" });
   if (cmd.startsWith("pick_")) return Promise.resolve(cmd === "pick_folder" ? null : []);
   return Promise.resolve(true);

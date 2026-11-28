@@ -176,10 +176,27 @@ impl Queue {
 
     /// Adds a job at the end of the queue and returns its id.
     pub fn add(&self, spec: JobSpec) -> u64 {
+        self.insert(spec, false)
+    }
+
+    /// Adds a job ahead of every waiting job, so it is the next to start.
+    pub fn add_top(&self, spec: JobSpec) -> u64 {
+        self.insert(spec, true)
+    }
+
+    fn insert(&self, spec: JobSpec, top: bool) -> u64 {
         let mut st = self.lock();
         let id = st.next_id;
         st.next_id += 1;
-        st.jobs.push(Job {
+        let index = if top {
+            st.jobs
+                .iter()
+                .position(|j| matches!(j.status, JobStatus::Queued | JobStatus::Held))
+                .unwrap_or(st.jobs.len())
+        } else {
+            st.jobs.len()
+        };
+        st.jobs.insert(index, Job {
             id,
             spec,
             status: JobStatus::Queued,
@@ -547,6 +564,19 @@ mod tests {
         q.clear_finished();
         assert!(q.snapshot().jobs.is_empty());
         assert!(!q.has_pending_work());
+    }
+
+    #[test]
+    fn add_top_runs_next() {
+        let q = Queue::new(Fake { steps: 10, fail_on: None });
+        let a = q.add(spec("a"));
+        wait_for(&q, a, JobStatus::Running);
+        let b = q.add(spec("b"));
+        let c = q.add_top(spec("c"));
+        let order: Vec<u64> = q.snapshot().jobs.iter().map(|j| j.id).collect();
+        assert_eq!(order, vec![a, c, b]);
+        wait_for(&q, c, JobStatus::Running);
+        assert_eq!(status(&q, b), Some(JobStatus::Queued));
     }
 
     #[test]

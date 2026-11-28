@@ -11,6 +11,7 @@
 //! ask-dest=1         (optional)
 //! conflict=rename    (optional: rename | skip | overwrite | overwrite-if-newer)
 //! clear-clipboard=1  (optional: empty the clipboard after a clean move)
+//! position=top       (optional: run next instead of queueing at the end)
 //! src=C:\a.txt       (one line per source)
 //! ```
 
@@ -29,6 +30,8 @@ pub struct JobRequest {
     pub dest: Option<PathBuf>,
     pub conflict: Option<ConflictPolicy>,
     pub clear_clipboard: bool,
+    /// Put the job at the top of the waiting jobs instead of the end.
+    pub top: bool,
 }
 
 impl JobRequest {
@@ -55,6 +58,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
     let mut ask_dest = false;
     let mut conflict = None;
     let mut clear_clipboard = false;
+    let mut top = false;
     let mut sources = Vec::new();
     for line in lines {
         let line = line.trim_end_matches('\r');
@@ -72,6 +76,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
                 conflict = Some(ConflictPolicy::parse(value).ok_or_else(|| format!("regola conflitti sconosciuta: {value}"))?)
             }
             "clear-clipboard" => clear_clipboard = value.trim() == "1",
+            "position" => top = value.trim() == "top",
             "src" => sources.push(PathBuf::from(value)),
             _ => {} // unknown keys are ignored so newer shell extensions keep working
         }
@@ -85,7 +90,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
     } else if dest.is_none() {
         return Err("destinazione mancante (dest=)".into());
     }
-    Ok(JobRequest { kind, sources, dest, conflict, clear_clipboard })
+    Ok(JobRequest { kind, sources, dest, conflict, clear_clipboard, top })
 }
 
 pub fn write_job_text(req: &JobRequest) -> String {
@@ -102,6 +107,9 @@ pub fn write_job_text(req: &JobRequest) -> String {
     }
     if req.clear_clipboard {
         out.push_str("clear-clipboard=1\n");
+    }
+    if req.top {
+        out.push_str("position=top\n");
     }
     for s in &req.sources {
         out.push_str(&format!("src={}\n", s.display()));
@@ -120,7 +128,8 @@ pub fn read_job_file(path: &Path) -> Result<JobRequest, String> {
 ///
 /// Accepted forms:
 /// * `--job <file>`
-/// * `copy|move [--conflict X] [--ask-dest] <sources...> [<dest>]`
+/// * `copy|move [--conflict X] [--ask-dest] [--top] <sources...> [<dest>]`
+/// * `--minimized` (start hidden; handled by the app, ignored here)
 ///
 /// Unknown flags (for example ones Tauri or Windows add) are ignored.
 /// Returns an empty list when the app is just being opened.
@@ -143,6 +152,7 @@ where
         if let Some(kind) = JobKind::parse(a) {
             let mut conflict = None;
             let mut ask_dest = false;
+            let mut top = false;
             let mut paths = Vec::new();
             i += 1;
             while i < args.len() {
@@ -156,6 +166,10 @@ where
                         ask_dest = true;
                         i += 1;
                     }
+                    "--top" => {
+                        top = true;
+                        i += 1;
+                    }
                     s if s.starts_with("--") => i += 1,
                     s => {
                         paths.push(PathBuf::from(s));
@@ -167,7 +181,7 @@ where
             if paths.is_empty() {
                 return Err(format!("uso: zcopier {} <sorgenti...> <destinazione>", kind.as_str()));
             }
-            out.push(JobRequest { kind, sources: paths, dest, conflict, clear_clipboard: false });
+            out.push(JobRequest { kind, sources: paths, dest, conflict, clear_clipboard: false, top });
             continue;
         }
         i += 1;
@@ -187,6 +201,7 @@ mod tests {
             dest: Some(PathBuf::from(r"D:\dest")),
             conflict: Some(ConflictPolicy::Skip),
             clear_clipboard: true,
+            top: true,
         };
         assert_eq!(parse_job_text(&write_job_text(&req)).unwrap(), req);
     }
@@ -212,8 +227,10 @@ mod tests {
         let r = parse_args(["copy", "a", "b", "D:\\d"]).unwrap();
         assert_eq!(r[0].sources.len(), 2);
         assert_eq!(r[0].dest, Some(PathBuf::from("D:\\d")));
-        let r = parse_args(["move", "--ask-dest", "--conflict", "skip", "a"]).unwrap();
+        let r = parse_args(["move", "--ask-dest", "--top", "--conflict", "skip", "a"]).unwrap();
         assert_eq!(r[0].kind, JobKind::Move);
+        assert!(r[0].top);
+        assert!(parse_args(["--minimized"]).unwrap().is_empty());
         assert_eq!(r[0].dest, None);
         assert_eq!(r[0].conflict, Some(ConflictPolicy::Skip));
         assert!(parse_args(["copy", "solo"]).is_err());
