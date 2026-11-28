@@ -97,6 +97,33 @@ fn conflict_rules() {
 }
 
 #[test]
+fn ask_uses_the_answer_and_apply_to_all() {
+    let t = TempDir::new("ask");
+    let src = t.path().join("s");
+    write(&src.join("a.txt"), b"new-a");
+    write(&src.join("b.txt"), b"new-b");
+    let dest = t.path().join("d");
+    write(&dest.join("s/a.txt"), b"old-a");
+    write(&dest.join("s/b.txt"), b"old-b");
+
+    let control = JobControl::new();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = asked.clone();
+    control.set_resolver(Some(std::sync::Arc::new(move |q: &ConflictQuestion| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        assert!(q.dest.ends_with("a.txt") || q.dest.ends_with("b.txt"));
+        assert_eq!(q.dest_size, 5);
+        Some(ConflictAnswer { choice: ConflictPolicy::Overwrite, apply_to_all: true })
+    })));
+    let progress = LiveProgress::new();
+    let out = run_job(&spec(JobKind::Copy, vec![src.clone()], &dest, ConflictPolicy::Ask), &control, &progress);
+    assert!(out.failures.is_empty(), "{:?}", out.failures);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "apply to all: asked only once");
+    assert_eq!(fs::read(dest.join("s/a.txt")).unwrap(), b"new-a");
+    assert_eq!(fs::read(dest.join("s/b.txt")).unwrap(), b"new-b");
+}
+
+#[test]
 fn move_same_volume_renames_whole_folder() {
     let t = TempDir::new("move");
     let src = t.path().join("folder");

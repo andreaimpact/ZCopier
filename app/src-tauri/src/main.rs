@@ -17,7 +17,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use zcopier_core::jobfile::{parse_args, JobRequest};
-use zcopier_core::model::{ConflictPolicy, JobKind, JobSpec, JobStatus, QueueView};
+use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobKind, JobSpec, JobStatus, Position, QueueView};
 use zcopier_core::queue::{Executor, Queue};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,7 +31,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Rename, max_parallel: 1, close_to_tray: true }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true }
     }
 }
 
@@ -100,12 +100,8 @@ fn request_quit(app: &tauri::AppHandle) {
     }
 }
 
-fn add_spec(state: &AppState, spec: JobSpec, top: bool) {
-    if top {
-        state.queue.add_top(spec);
-    } else {
-        state.queue.add(spec);
-    }
+fn add_spec(state: &AppState, spec: JobSpec, position: Position) {
+    state.queue.add_at(spec, position);
 }
 
 fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
@@ -115,10 +111,10 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
     let quiet = !window_visible(app) && state.settings().close_to_tray;
     let had_requests = !requests.is_empty();
     for req in requests {
-        let top = req.top;
+        let position = req.position;
         match req.dest.clone() {
             Some(dest) => {
-                add_spec(&state, req.into_spec(dest, default_conflict), top);
+                add_spec(&state, req.into_spec(dest, default_conflict), position);
             }
             None => {
                 // "Copy to..." from Explorer: ask where, off the main thread.
@@ -136,7 +132,7 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
                     }
                     if let Some(dest) = dialog.blocking_pick_folder().and_then(|p| p.into_path().ok()) {
                         let state = app.state::<AppState>();
-                        add_spec(&state, req.into_spec(dest, default_conflict), top);
+                        add_spec(&state, req.into_spec(dest, default_conflict), position);
                     }
                 });
             }
@@ -176,7 +172,7 @@ fn add_job(
     sources: Vec<String>,
     dest: String,
     conflict: Option<ConflictPolicy>,
-    top: Option<bool>,
+    position: Option<Position>,
 ) -> CmdResult<u64> {
     if sources.is_empty() {
         return Err("Scegli almeno un file o una cartella da copiare.".into());
@@ -191,7 +187,7 @@ fn add_job(
         conflict: conflict.unwrap_or(state.settings().default_conflict),
         clear_clipboard: false,
     };
-    Ok(if top.unwrap_or(false) { state.queue.add_top(spec) } else { state.queue.add(spec) })
+    Ok(state.queue.add_at(spec, position.unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -205,6 +201,22 @@ fn job_action(state: tauri::State<AppState>, id: u64, action: String) -> bool {
         "retry" => q.retry(id),
         _ => false,
     }
+}
+
+#[tauri::command]
+fn answer_conflict(state: tauri::State<AppState>, id: u64, choice: ConflictPolicy, apply_to_all: bool) -> bool {
+    state.queue.answer(id, ConflictAnswer { choice, apply_to_all })
+}
+
+#[tauri::command]
+fn get_default_handler() -> bool {
+    shell::default_handler_enabled()
+}
+
+#[tauri::command]
+fn set_default_handler(enabled: bool) -> CmdResult<bool> {
+    shell::set_default_handler(enabled)?;
+    Ok(shell::default_handler_enabled())
 }
 
 #[tauri::command]
@@ -460,6 +472,7 @@ fn main() {
                 let mut last_paused = None;
                 let mut samples: Vec<chart::Sample> = Vec::new();
                 let mut tick = 0u64;
+                let mut asked = false;
                 loop {
                     thread::sleep(Duration::from_millis(250));
                     tick += 1;
@@ -483,6 +496,14 @@ fn main() {
                             let _ = w.set_progress_bar(state);
                         }
                     }
+
+                    // A conflict needs an answer: come out of the tray.
+                    let asking = snap.jobs.iter().any(|j| j.question.is_some());
+                    if asking && !asked {
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || bring_to_front(&h));
+                    }
+                    asked = asking;
 
                     let summary = Summary::of(&snap);
                     if last_paused != Some(snap.paused) {
@@ -581,6 +602,9 @@ fn main() {
             shell_install,
             get_autostart,
             set_autostart,
+            answer_conflict,
+            get_default_handler,
+            set_default_handler,
             quit,
         ])
         .run(tauri::generate_context!())

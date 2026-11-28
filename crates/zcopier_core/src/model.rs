@@ -33,12 +33,46 @@ impl JobKind {
     }
 }
 
+/// Where a new job goes in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Position {
+    /// After every other job.
+    #[default]
+    End,
+    /// Ahead of the waiting jobs: starts when a slot frees up.
+    Top,
+    /// Starts right away, even if other jobs are running.
+    Now,
+}
+
+impl Position {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Position::End => "end",
+            Position::Top => "top",
+            Position::Now => "now",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "end" => Some(Position::End),
+            "top" => Some(Position::Top),
+            "now" => Some(Position::Now),
+            _ => None,
+        }
+    }
+}
+
 /// What to do when a destination file already exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConflictPolicy {
-    /// Keep both: the new file gets a " (2)" style suffix.
+    /// Ask the user, file by file (with "apply to all").
     #[default]
+    Ask,
+    /// Keep both: the new file gets a " (2)" style suffix.
     Rename,
     /// Leave the existing file alone.
     Skip,
@@ -51,6 +85,7 @@ pub enum ConflictPolicy {
 impl ConflictPolicy {
     pub fn as_str(&self) -> &'static str {
         match self {
+            ConflictPolicy::Ask => "ask",
             ConflictPolicy::Rename => "rename",
             ConflictPolicy::Skip => "skip",
             ConflictPolicy::Overwrite => "overwrite",
@@ -60,6 +95,7 @@ impl ConflictPolicy {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "ask" => Some(ConflictPolicy::Ask),
             "rename" => Some(ConflictPolicy::Rename),
             "skip" => Some(ConflictPolicy::Skip),
             "overwrite" => Some(ConflictPolicy::Overwrite),
@@ -133,16 +169,83 @@ impl Phase {
     }
 }
 
-/// Pause / cancel switches the user flips while a job runs.
-#[derive(Debug, Default)]
+/// A file that already exists at the destination, as shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictQuestion {
+    pub src: String,
+    pub dest: String,
+    pub src_size: u64,
+    pub dest_size: u64,
+    /// Last modification, seconds since 1970.
+    pub src_modified: Option<i64>,
+    pub dest_modified: Option<i64>,
+}
+
+/// The user's answer to a [`ConflictQuestion`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictAnswer {
+    /// Any policy except `Ask`.
+    pub choice: ConflictPolicy,
+    /// Use the same choice for the rest of this job.
+    pub apply_to_all: bool,
+}
+
+/// Asks the user about one conflict; `None` means no answer (cancelled).
+pub type ConflictResolver = Arc<dyn Fn(&ConflictQuestion) -> Option<ConflictAnswer> + Send + Sync>;
+
+/// Pause / cancel switches the user flips while a job runs, plus the way to
+/// ask about conflicts.
+#[derive(Default)]
 pub struct JobControl {
     cancel: Arc<AtomicBool>,
     pause: AtomicBool,
+    resolver: Mutex<Option<ConflictResolver>>,
+    /// Answer given with "apply to all".
+    sticky: Mutex<Option<ConflictPolicy>>,
+    /// One question at a time per job, even with many worker threads.
+    asking: Mutex<()>,
+}
+
+impl std::fmt::Debug for JobControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobControl")
+            .field("cancelled", &self.is_cancelled())
+            .field("paused", &self.is_paused())
+            .finish()
+    }
 }
 
 impl JobControl {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_resolver(&self, resolver: Option<ConflictResolver>) {
+        if let Ok(mut r) = self.resolver.lock() {
+            *r = resolver;
+        }
+    }
+
+    /// Decides a conflict under the `Ask` rule. Never returns `Ask`:
+    /// without a resolver, or if the job is cancelled while asking, it skips.
+    pub fn resolve(&self, question: &ConflictQuestion) -> ConflictPolicy {
+        let _turn = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = *self.sticky.lock().unwrap_or_else(|e| e.into_inner()) {
+            return p;
+        }
+        let resolver = self.resolver.lock().ok().and_then(|r| r.clone());
+        let answer = resolver.and_then(|r| r(question));
+        match answer {
+            Some(a) if a.choice != ConflictPolicy::Ask && !self.is_cancelled() => {
+                if a.apply_to_all {
+                    *self.sticky.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.choice);
+                }
+                a.choice
+            }
+            _ => ConflictPolicy::Skip,
+        }
     }
 
     pub fn cancel(&self) {
@@ -256,6 +359,8 @@ pub struct JobView {
     pub eta_secs: Option<u64>,
     pub failures: Vec<FailureView>,
     pub failure_count: usize,
+    /// A file conflict waiting for the user's answer.
+    pub question: Option<ConflictQuestion>,
 }
 
 /// Snapshot of the whole queue, sent to the UI.
@@ -296,6 +401,7 @@ mod tests {
     #[test]
     fn parse_roundtrip() {
         for p in [
+            ConflictPolicy::Ask,
             ConflictPolicy::Rename,
             ConflictPolicy::Skip,
             ConflictPolicy::Overwrite,

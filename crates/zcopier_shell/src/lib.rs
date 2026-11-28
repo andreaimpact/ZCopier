@@ -34,16 +34,17 @@ use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::ReleaseStgMedium;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW, HKEY, RRF_RT_REG_DWORD, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     DragQueryFileW, IContextMenu, IContextMenu_Impl, IShellExtInit, IShellExtInit_Impl, SHChangeNotify, SHGetPathFromIDListW,
     CMINVOKECOMMANDINFO, HDROP, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, InsertMenuW, HMENU, MF_BYPOSITION, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, InsertMenuW, SetMenuDefaultItem, HMENU, MF_BYPOSITION, MF_POPUP, MF_SEPARATOR, MF_STRING,
 };
 
 /// {1FDFEAE5-AA6E-48E6-A628-17C12F333856}
@@ -249,89 +250,102 @@ impl IClassFactory_Impl for Factory_Impl {
 
 // ---------------------------------------------------------------- the extension
 
+/// What a menu item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Command {
-    /// Copy the selection to a folder the app asks for (end of the queue).
+enum Op {
+    /// Copy / move the selection to a folder the app asks for.
     CopyTo,
-    /// Same, but the job goes to the top of the queue and runs next.
-    CopyToTop,
     MoveTo,
-    MoveToTop,
     /// Paste the clipboard into the selected folder.
     PasteInto,
-    PasteIntoTop,
     /// Paste the clipboard into the current folder (background menu).
     PasteHere,
-    PasteHereTop,
-    /// Right-drag drop targets.
+    /// Drop targets (right-button drag, or plain drag when Zcopier is the default).
     CopyHere,
-    CopyHereTop,
     MoveHere,
-    MoveHereTop,
+}
+
+/// Where the job goes in Zcopier's queue (same names as the job file).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pos {
+    /// Starts right away.
+    Now,
+    /// End of the queue.
+    End,
+    /// Next to start.
+    Top,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Command {
+    op: Op,
+    pos: Pos,
+}
+
+const fn cmd(op: Op, pos: Pos) -> Command {
+    Command { op, pos }
 }
 
 impl Command {
-    fn top(&self) -> bool {
-        matches!(
-            self,
-            Command::CopyToTop | Command::MoveToTop | Command::PasteIntoTop | Command::PasteHereTop | Command::CopyHereTop | Command::MoveHereTop
-        )
-    }
-
     fn label(&self, clipboard_is_move: bool) -> &'static str {
         let m = clipboard_is_move;
-        match self {
-            Command::CopyTo => "Accoda: copia in...",
-            Command::MoveTo => "Accoda: sposta in...",
-            Command::CopyToTop => "In cima alla coda: copia in...",
-            Command::MoveToTop => "In cima alla coda: sposta in...",
-            Command::PasteInto if m => "Accoda: sposta qui dentro",
-            Command::PasteInto => "Accoda: incolla qui dentro",
-            Command::PasteIntoTop if m => "In cima alla coda: sposta qui dentro",
-            Command::PasteIntoTop => "In cima alla coda: incolla qui dentro",
-            Command::PasteHere if m => "Accoda a Zcopier: sposta qui",
-            Command::PasteHere => "Accoda a Zcopier: incolla qui",
-            Command::PasteHereTop if m => "Zcopier, in cima alla coda: sposta qui",
-            Command::PasteHereTop => "Zcopier, in cima alla coda: incolla qui",
-            Command::CopyHere => "Accoda a Zcopier: copia qui",
-            Command::MoveHere => "Accoda a Zcopier: sposta qui",
-            Command::CopyHereTop => "Copia qui",
-            Command::MoveHereTop => "Sposta qui",
+        match (self.op, self.pos) {
+            (Op::CopyTo, Pos::Now) => "Copia con Zcopier...",
+            (Op::MoveTo, Pos::Now) => "Sposta con Zcopier...",
+            (Op::CopyTo, _) => "Copia in...",
+            (Op::MoveTo, _) => "Sposta in...",
+            (Op::PasteInto, Pos::Now) if m => "Sposta qui dentro con Zcopier",
+            (Op::PasteInto, Pos::Now) => "Incolla qui dentro con Zcopier",
+            (Op::PasteInto, _) if m => "Sposta qui dentro",
+            (Op::PasteInto, _) => "Incolla qui dentro",
+            (Op::PasteHere, Pos::Now) if m => "Incolla (sposta) con Zcopier",
+            (Op::PasteHere, Pos::Now) => "Incolla con Zcopier",
+            (Op::PasteHere, _) if m => "Sposta qui",
+            (Op::PasteHere, _) => "Incolla qui",
+            (Op::CopyHere, Pos::Now) => "Copia qui con Zcopier",
+            (Op::MoveHere, Pos::Now) => "Sposta qui con Zcopier",
+            (Op::CopyHere, _) => "Copia qui",
+            (Op::MoveHere, _) => "Sposta qui",
         }
     }
 
-    fn verb(&self) -> &'static str {
-        match self {
-            Command::CopyTo => "zcopier.copyto",
-            Command::CopyToTop => "zcopier.copyto.top",
-            Command::MoveTo => "zcopier.moveto",
-            Command::MoveToTop => "zcopier.moveto.top",
-            Command::PasteInto => "zcopier.pasteinto",
-            Command::PasteIntoTop => "zcopier.pasteinto.top",
-            Command::PasteHere => "zcopier.paste",
-            Command::PasteHereTop => "zcopier.paste.top",
-            Command::CopyHere => "zcopier.copyhere",
-            Command::CopyHereTop => "zcopier.copyhere.top",
-            Command::MoveHere => "zcopier.movehere",
-            Command::MoveHereTop => "zcopier.movehere.top",
+    fn verb(&self) -> String {
+        let op = match self.op {
+            Op::CopyTo => "copyto",
+            Op::MoveTo => "moveto",
+            Op::PasteInto => "pasteinto",
+            Op::PasteHere => "paste",
+            Op::CopyHere => "copyhere",
+            Op::MoveHere => "movehere",
+        };
+        match self.pos {
+            Pos::Now => format!("zcopier.{op}"),
+            Pos::End => format!("zcopier.{op}.end"),
+            Pos::Top => format!("zcopier.{op}.top"),
         }
     }
 
     fn help(&self) -> &'static str {
-        if self.top() {
-            return "Aggiunge il job in cima alla coda di Zcopier: parte appena finisce quello in corso";
-        }
-        match self {
-            Command::MoveTo | Command::MoveHere => "Aggiunge uno spostamento in fondo alla coda di Zcopier",
-            _ => "Aggiunge il job in fondo alla coda di Zcopier",
+        match self.pos {
+            Pos::Now => "Avvia subito il trasferimento con Zcopier",
+            Pos::End => "Aggiunge il trasferimento in fondo alla coda di Zcopier",
+            Pos::Top => "Aggiunge il trasferimento in cima alla coda di Zcopier: parte appena finisce quello in corso",
         }
     }
+}
+
+/// A group of items shown as a submenu.
+struct Group {
+    title: &'static str,
+    items: Vec<Command>,
 }
 
 #[derive(Default)]
 struct State {
     files: Vec<PathBuf>,
     folder: Option<PathBuf>,
+    /// "Preferred DropEffect" of the data object: set when Explorer pastes.
+    preferred_effect: Option<u32>,
     /// Commands by offset from `idCmdFirst`.
     commands: Vec<Command>,
 }
@@ -398,6 +412,80 @@ fn files_from_data_object(obj: &IDataObject) -> Vec<PathBuf> {
     }
 }
 
+/// "Preferred DropEffect" of a data object: present when Explorer pastes
+/// (Ctrl+V simulates a drop), absent on a real drag.
+fn preferred_effect(obj: &IDataObject) -> Option<u32> {
+    let cf = unsafe { RegisterClipboardFormatW(w!("Preferred DropEffect")) } as u16;
+    let fmt = FORMATETC { cfFormat: cf, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+    unsafe {
+        let mut medium = obj.GetData(&fmt).ok()?;
+        let hglobal: HGLOBAL = medium.u.hGlobal;
+        let ptr = GlobalLock(hglobal) as *const u32;
+        let value = if ptr.is_null() { None } else { Some(*ptr) };
+        let _ = GlobalUnlock(hglobal);
+        ReleaseStgMedium(&mut medium);
+        value
+    }
+}
+
+/// HKCU\Software\Zcopier DefaultHandler = 1, written by the app's settings.
+fn default_handler_on() -> bool {
+    let mut value: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Zcopier"),
+            w!("DefaultHandler"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    r == ERROR_SUCCESS && value == 1
+}
+
+fn key_down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(vk.0 as i32) < 0 }
+}
+
+fn drive_of(p: &Path) -> Option<String> {
+    match p.components().next()? {
+        std::path::Component::Prefix(pre) => Some(pre.as_os_str().to_string_lossy().to_lowercase()),
+        _ => None,
+    }
+}
+
+/// What a plain drop (or Ctrl+V) should do when Zcopier replaces Windows,
+/// or None to leave it to Explorer.
+fn default_drop_op(st: &State) -> Option<Op> {
+    if !default_handler_on() || st.files.is_empty() || !app_path().exists() {
+        return None;
+    }
+    let dest = st.folder.as_ref()?;
+    // Alt (link) and Ctrl+Shift (shortcut) stay with Explorer.
+    let (ctrl, shift, alt) = (key_down(VK_CONTROL), key_down(VK_SHIFT), key_down(VK_MENU));
+    if alt || (ctrl && shift) {
+        return None;
+    }
+    if let Some(effect) = st.preferred_effect {
+        return Some(if effect & DROPEFFECT_MOVE != 0 { Op::MoveHere } else { Op::CopyHere });
+    }
+    // A drop back into the same folder is a no-op for Explorer: leave it alone.
+    if st.files.iter().any(|f| f.parent() == Some(dest.as_path())) {
+        return None;
+    }
+    if shift {
+        return Some(Op::MoveHere);
+    }
+    if ctrl {
+        return Some(Op::CopyHere);
+    }
+    let same_drive = drive_of(dest).is_some() && st.files.iter().all(|f| drive_of(f) == drive_of(dest));
+    Some(if same_drive { Op::MoveHere } else { Op::CopyHere })
+}
+
 fn clipboard_has_files() -> bool {
     unsafe { IsClipboardFormatAvailable(CF_HDROP as u32).is_ok() }
 }
@@ -443,6 +531,7 @@ impl IShellExtInit_Impl for Extension_Impl {
         let mut st = self.state.borrow_mut();
         st.folder = pidl_to_path(pidlfolder);
         st.files = pdtobj.map(files_from_data_object).unwrap_or_default();
+        st.preferred_effect = pdtobj.and_then(preferred_effect);
         Ok(())
     }
 }
@@ -456,71 +545,134 @@ fn menu_result(count: u32) -> Result<()> {
     }
 }
 
+/// Appends `items` (and separators) to `menu`, recording their command ids.
+unsafe fn append_items(menu: HMENU, items: &[Option<Command>], st: &mut State, idcmdfirst: u32, is_move: bool) -> Result<()> {
+    for item in items {
+        match item {
+            Some(c) => {
+                let label = wide(c.label(is_move));
+                AppendMenuW(menu, MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
+                st.commands.push(*c);
+            }
+            None => AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?,
+        }
+    }
+    Ok(())
+}
+
+/// Inserts top-level items and submenus at `pos`; returns the next position.
+unsafe fn insert_block(
+    hmenu: HMENU,
+    mut pos: u32,
+    direct: &[Command],
+    groups: &[Group],
+    st: &mut State,
+    idcmdfirst: u32,
+    is_move: bool,
+) -> Result<u32> {
+    for c in direct {
+        let label = wide(c.label(is_move));
+        InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
+        st.commands.push(*c);
+        pos += 1;
+    }
+    for g in groups {
+        let sub = CreatePopupMenu()?;
+        let items: Vec<Option<Command>> = g.items.iter().map(|c| Some(*c)).collect();
+        append_items(sub, &items, st, idcmdfirst, is_move)?;
+        let title = wide(g.title);
+        InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, PCWSTR(title.as_ptr()))?;
+        pos += 1;
+    }
+    Ok(pos)
+}
+
+/// The "Zcopier" submenu: items grouped by where they put the job, with
+/// headings-as-separators between "in fondo" and "in cima".
+unsafe fn insert_queue_submenu(hmenu: HMENU, pos: u32, items: &[Command], st: &mut State, idcmdfirst: u32, is_move: bool) -> Result<()> {
+    let sub = CreatePopupMenu()?;
+    let mut last: Option<Pos> = None;
+    for c in items {
+        if last.is_some() && last != Some(c.pos) {
+            AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null())?;
+        }
+        let label = match c.pos {
+            Pos::End => format!("In fondo alla coda: {}", c.label(is_move)),
+            Pos::Top => format!("In cima alla coda: {}", c.label(is_move)),
+            Pos::Now => c.label(is_move).to_string(),
+        };
+        let w = wide(&label);
+        AppendMenuW(sub, MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(w.as_ptr()))?;
+        st.commands.push(*c);
+        last = Some(c.pos);
+    }
+    InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, w!("Zcopier"))?;
+    Ok(())
+}
+
+const MAX_ITEMS: u32 = 16;
+
 impl IContextMenu_Impl for Extension_Impl {
     fn QueryContextMenu(&self, hmenu: HMENU, indexmenu: u32, idcmdfirst: u32, idcmdlast: u32, uflags: u32) -> Result<()> {
-        if uflags & CMF_DEFAULTONLY != 0 {
-            return menu_result(0);
-        }
         let mut st = self.state.borrow_mut();
         st.commands.clear();
         let max = idcmdlast.saturating_sub(idcmdfirst) + 1;
+        if max < MAX_ITEMS && uflags & CMF_DEFAULTONLY == 0 {
+            return menu_result(0);
+        }
         unsafe {
+            if uflags & CMF_DEFAULTONLY != 0 {
+                // Plain drag and drop / Ctrl+V: Explorer runs only the default
+                // item, so Zcopier takes over when the user chose it as default.
+                if self.mode != Mode::DragDrop || max < 1 {
+                    return menu_result(0);
+                }
+                let Some(op) = default_drop_op(&st) else { return menu_result(0) };
+                let c = cmd(op, Pos::Now);
+                let label = wide(c.label(false));
+                let id = idcmdfirst;
+                InsertMenuW(hmenu, indexmenu, MF_BYPOSITION | MF_STRING, id as usize, PCWSTR(label.as_ptr()))?;
+                let _ = SetMenuDefaultItem(hmenu, id, 0);
+                st.commands.push(c);
+                return menu_result(1);
+            }
             match self.mode {
                 Mode::DragDrop => {
-                    if st.files.is_empty() || st.folder.is_none() || max < 4 {
+                    if st.files.is_empty() || st.folder.is_none() {
                         return menu_result(0);
                     }
-                    // Accoda (copy, move) as direct items; "top of the queue" in a submenu.
-                    let mut pos = indexmenu;
-                    for cmd in [Command::CopyHere, Command::MoveHere] {
-                        let label = wide(cmd.label(false));
-                        InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
-                        st.commands.push(cmd);
-                        pos += 1;
+                    let direct = [cmd(Op::CopyHere, Pos::Now), cmd(Op::MoveHere, Pos::Now)];
+                    let groups = [
+                        Group { title: "Zcopier, in fondo alla coda", items: vec![cmd(Op::CopyHere, Pos::End), cmd(Op::MoveHere, Pos::End)] },
+                        Group { title: "Zcopier, in cima alla coda", items: vec![cmd(Op::CopyHere, Pos::Top), cmd(Op::MoveHere, Pos::Top)] },
+                    ];
+                    let pos = insert_block(hmenu, indexmenu, &direct, &groups, &mut st, idcmdfirst, false)?;
+                    InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null())?;
+                }
+                Mode::ContextMenu if st.files.is_empty() => {
+                    // Folder background: paste.
+                    if st.folder.is_none() || !clipboard_has_files() {
+                        return menu_result(0);
                     }
-                    let sub = CreatePopupMenu()?;
-                    for cmd in [Command::CopyHereTop, Command::MoveHereTop] {
-                        let label = wide(cmd.label(false));
-                        AppendMenuW(sub, MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
-                        st.commands.push(cmd);
-                    }
-                    InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, w!("Zcopier, in cima alla coda"))?;
-                    InsertMenuW(hmenu, pos + 1, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null())?;
+                    let is_move = clipboard_is_move();
+                    let groups = [Group {
+                        title: "Zcopier",
+                        items: vec![cmd(Op::PasteHere, Pos::End), cmd(Op::PasteHere, Pos::Top)],
+                    }];
+                    let pos = insert_block(hmenu, indexmenu, &[cmd(Op::PasteHere, Pos::Now)], &[], &mut st, idcmdfirst, is_move)?;
+                    insert_queue_submenu(hmenu, pos, &groups[0].items, &mut st, idcmdfirst, is_move)?;
                 }
                 Mode::ContextMenu => {
-                    if st.files.is_empty() {
-                        // Folder background: only paste makes sense.
-                        if st.folder.is_none() || !clipboard_has_files() || max < 2 {
-                            return menu_result(0);
-                        }
-                        let is_move = clipboard_is_move();
-                        for (pos, cmd) in (indexmenu..).zip([Command::PasteHere, Command::PasteHereTop]) {
-                            let label = wide(cmd.label(is_move));
-                            InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
-                            st.commands.push(cmd);
-                        }
-                    } else {
-                        let mut wanted = vec![Command::CopyTo, Command::MoveTo, Command::CopyToTop, Command::MoveToTop];
-                        let single_dir = st.files.len() == 1 && st.files[0].is_dir();
-                        if single_dir && clipboard_has_files() {
-                            wanted.push(Command::PasteInto);
-                            wanted.push(Command::PasteIntoTop);
-                        }
-                        if (wanted.len() as u32) > max {
-                            return menu_result(0);
-                        }
-                        let is_move = wanted.contains(&Command::PasteInto) && clipboard_is_move();
-                        let sub = CreatePopupMenu()?;
-                        for cmd in wanted {
-                            if matches!(cmd, Command::CopyToTop | Command::PasteInto) {
-                                AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null())?;
-                            }
-                            let label = wide(cmd.label(is_move));
-                            AppendMenuW(sub, MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
-                            st.commands.push(cmd);
-                        }
-                        InsertMenuW(hmenu, indexmenu, MF_BYPOSITION | MF_POPUP, sub.0 as usize, w!("Zcopier"))?;
+                    // Right-click on files: direct "copy/move with Zcopier..." plus a queue submenu.
+                    let is_move = clipboard_is_move();
+                    let single_dir = st.files.len() == 1 && st.files[0].is_dir();
+                    let paste = single_dir && clipboard_has_files();
+                    let pos = insert_block(hmenu, indexmenu, &[cmd(Op::CopyTo, Pos::Now), cmd(Op::MoveTo, Pos::Now)], &[], &mut st, idcmdfirst, is_move)?;
+                    let mut items = vec![cmd(Op::CopyTo, Pos::End), cmd(Op::MoveTo, Pos::End), cmd(Op::CopyTo, Pos::Top), cmd(Op::MoveTo, Pos::Top)];
+                    if paste {
+                        items.extend([cmd(Op::PasteInto, Pos::Now), cmd(Op::PasteInto, Pos::End), cmd(Op::PasteInto, Pos::Top)]);
                     }
+                    insert_queue_submenu(hmenu, pos, &items, &mut st, idcmdfirst, is_move)?;
                 }
             }
         }
@@ -541,17 +693,20 @@ impl IContextMenu_Impl for Extension_Impl {
             st.commands.iter().copied().find(|c| c.verb() == verb)
         };
         let Some(cmd) = cmd else { return Err(E_FAIL.into()) };
-        let top = cmd.top();
-        let job = match cmd {
-            Command::CopyTo | Command::CopyToTop => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, top },
-            Command::MoveTo | Command::MoveToTop => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, top },
-            Command::CopyHere | Command::CopyHereTop => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, top },
-            Command::MoveHere | Command::MoveHereTop => Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, top },
-            Command::PasteInto | Command::PasteIntoTop | Command::PasteHere | Command::PasteHereTop => {
-                let into = matches!(cmd, Command::PasteInto | Command::PasteIntoTop);
-                let dest = if into { st.files.first().cloned() } else { st.folder.clone() };
+        let pos = cmd.pos;
+        let job = match cmd.op {
+            Op::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
+            Op::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
+            Op::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, pos },
+            Op::MoveHere => {
+                // A plain-drag "move" that came from a cut-and-paste empties the clipboard like Explorer.
+                let from_paste = st.preferred_effect.is_some();
+                Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: from_paste, pos }
+            }
+            Op::PasteInto | Op::PasteHere => {
+                let dest = if cmd.op == Op::PasteInto { st.files.first().cloned() } else { st.folder.clone() };
                 let Some((sources, is_move)) = read_clipboard() else { return Err(E_FAIL.into()) };
-                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, top }
+                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, pos }
             }
         };
         launch(&job).map_err(|_| Error::from(E_FAIL))
@@ -560,8 +715,9 @@ impl IContextMenu_Impl for Extension_Impl {
     fn GetCommandString(&self, idcmd: usize, utype: u32, _reserved: *const u32, pszname: PSTR, cchmax: u32) -> Result<()> {
         let st = self.state.borrow();
         let Some(cmd) = st.commands.get(idcmd) else { return Err(E_INVALIDARG.into()) };
+        let verb = cmd.verb();
         let text = match utype {
-            GCS_VERBW => cmd.verb(),
+            GCS_VERBW => verb.as_str(),
             GCS_HELPTEXTW => cmd.help(),
             _ => return Err(E_NOTIMPL.into()),
         };
@@ -581,7 +737,7 @@ struct Job {
     dest: Option<PathBuf>,
     sources: Vec<PathBuf>,
     clear_clipboard: bool,
-    top: bool,
+    pos: Pos,
 }
 
 /// Same format as `zcopier_core::jobfile` (kept dependency-free here on purpose).
@@ -595,8 +751,10 @@ fn job_text(job: &Job) -> String {
     if job.clear_clipboard {
         s.push_str("clear-clipboard=1\n");
     }
-    if job.top {
-        s.push_str("position=top\n");
+    match job.pos {
+        Pos::Now => s.push_str("position=now\n"),
+        Pos::Top => s.push_str("position=top\n"),
+        Pos::End => {}
     }
     for src in &job.sources {
         s.push_str(&format!("src={}\n", src.display()));

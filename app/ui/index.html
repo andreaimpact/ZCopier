@@ -58,7 +58,12 @@
       </div>
       <label class="field-label" for="new-conflict">Se un file esiste già</label>
       <select id="new-conflict"></select>
-      <label class="check"><input type="checkbox" id="new-top"> Metti in cima alla coda (parte appena finisce il job in corso)</label>
+      <label class="field-label" for="new-position">Quando farlo</label>
+      <select id="new-position">
+        <option value="end">In fondo alla coda</option>
+        <option value="top">In cima alla coda (parte appena si libera un posto)</option>
+        <option value="now">Subito, anche se c'è già un job in corso</option>
+      </select>
       <p id="new-error" class="error" hidden></p>
       <div class="row end">
         <button type="button" id="new-cancel">Annulla</button>
@@ -89,8 +94,32 @@
         <button type="button" id="shell-install">Attiva integrazione</button>
         <button type="button" id="shell-remove">Disattiva</button>
       </div>
+      <label class="check"><input type="checkbox" id="set-default"> Usa Zcopier al posto di Windows per copiare e spostare (trascinamento normale e Ctrl+V in Esplora risorse)</label>
+      <p class="muted small">Per usare Windows una volta, trascina col tasto destro e scegli le voci di Windows. Serve l'integrazione attiva.</p>
       <div class="row end">
         <button type="submit" class="primary">Chiudi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- A file already exists: ask what to do -->
+  <dialog id="dlg-ask">
+    <form method="dialog" id="form-ask">
+      <h2>Il file esiste già</h2>
+      <p class="ask-job muted"></p>
+      <p><b class="ask-name"></b> è già presente in <span class="ask-dir"></span>.</p>
+      <table class="ask-compare">
+        <tr><th></th><th>Dimensione</th><th>Modificato</th></tr>
+        <tr><td>Nuovo (origine)</td><td class="ask-src-size"></td><td class="ask-src-date"></td></tr>
+        <tr><td>Esistente (destinazione)</td><td class="ask-dest-size"></td><td class="ask-dest-date"></td></tr>
+      </table>
+      <label class="check"><input type="checkbox" id="ask-all"> Fai lo stesso per tutti i file uguali di questo job</label>
+      <div class="row end wrap">
+        <button value="cancel-job" class="danger">Annulla il job</button>
+        <button value="skip">Salta</button>
+        <button value="rename">Tieni entrambi</button>
+        <button value="overwrite-if-newer">Sostituisci se più recente</button>
+        <button value="overwrite" class="primary">Sostituisci</button>
       </div>
     </form>
   </dialog>

@@ -9,6 +9,7 @@ const listen = tauri ? tauri.event.listen : () => Promise.resolve();
 const $ = (sel) => document.querySelector(sel);
 
 const CONFLICTS = [
+  ["ask", "Chiedi cosa fare"],
   ["rename", "Tieni entrambi (rinomina)"],
   ["skip", "Salta"],
   ["overwrite-if-newer", "Sovrascrivi se più recente"],
@@ -172,7 +173,8 @@ function updateRow(el, job, index) {
   title.title = job.sources.join("\n");
   const chip = el.querySelector(".chip");
   chip.className = `chip ${s}`;
-  chip.textContent = s === "running" && job.phase === "scanning" ? "Analisi…" : s === "running" && job.phase === "cleaning" ? "Pulizia origine…" : STATUS_LABEL[s];
+  if (job.question) chip.className = "chip asking";
+  chip.textContent = job.question ? "Domanda in attesa" : s === "running" && job.phase === "scanning" ? "Analisi…" : s === "running" && job.phase === "cleaning" ? "Pulizia origine…" : STATUS_LABEL[s];
   el.querySelector(".dest").textContent = job.dest;
 
   const pct = job.totalBytes > 0 ? (job.bytesDone / job.totalBytes) * 100 : s === "done" ? 100 : 0;
@@ -225,7 +227,65 @@ function updateRow(el, job, index) {
 async function refresh() {
   queue = await invoke("get_queue");
   if (dragId == null) render();
+  showQuestion();
 }
+
+// ------------------------------------------------------------ conflict question
+
+let askingId = null;
+
+function fmtDate(secs) {
+  return secs == null ? "—" : new Date(secs * 1000).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "medium" });
+}
+
+function dirName(p) {
+  const i = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+  return i > 0 ? p.slice(0, i) : p;
+}
+
+/// Shows the first job's question, one at a time.
+function showQuestion() {
+  const dlg = $("#dlg-ask");
+  const job = queue.jobs.find((j) => j.question);
+  if (!job) {
+    if (dlg.open) dlg.close("gone");
+    askingId = null;
+    return;
+  }
+  if (dlg.open && askingId === job.id && dlg.dataset.dest === job.question.dest) return;
+  const q = job.question;
+  askingId = job.id;
+  dlg.dataset.dest = q.dest;
+  dlg.querySelector(".ask-job").textContent = `${job.kind === "move" ? "Sposta" : "Copia"}: ${jobTitle(job)} → ${job.dest}`;
+  dlg.querySelector(".ask-name").textContent = baseName(q.dest);
+  dlg.querySelector(".ask-dir").textContent = dirName(q.dest);
+  const newer = q.srcModified != null && q.destModified != null ? (q.srcModified > q.destModified ? " (più recente)" : q.srcModified < q.destModified ? " (più vecchio)" : "") : "";
+  dlg.querySelector(".ask-src-size").textContent = fmtBytes(q.srcSize);
+  dlg.querySelector(".ask-dest-size").textContent = fmtBytes(q.destSize);
+  dlg.querySelector(".ask-src-date").textContent = fmtDate(q.srcModified) + newer;
+  dlg.querySelector(".ask-dest-date").textContent = fmtDate(q.destModified);
+  if (!dlg.open) {
+    $("#ask-all").checked = false;
+    dlg.showModal();
+  }
+}
+
+// Esc must not leave the job waiting with no way back to the question.
+$("#dlg-ask").addEventListener("cancel", (e) => e.preventDefault());
+$("#dlg-ask").addEventListener("close", async () => {
+  const dlg = $("#dlg-ask");
+  const choice = dlg.returnValue;
+  const id = askingId;
+  askingId = null;
+  if (id == null || choice === "gone" || !choice) return;
+  try {
+    if (choice === "cancel-job") await invoke("job_action", { id, action: "cancel" });
+    else await invoke("answer_conflict", { id, choice, applyToAll: $("#ask-all").checked });
+  } catch (err) {
+    toast(String(err));
+  }
+  refresh();
+});
 
 // ------------------------------------------------------------ toast
 
@@ -271,7 +331,7 @@ async function openNewJob(sources = []) {
   const settings = await invoke("get_settings");
   fillConflictSelect($("#new-conflict"), settings.defaultConflict);
   $("#new-error").hidden = true;
-  $("#new-top").checked = false;
+  $("#new-position").value = "end";
   renderSources();
   const dlg = $("#dlg-new");
   if (!dlg.open) dlg.showModal();
@@ -298,7 +358,7 @@ $("#form-new").onsubmit = async (e) => {
       sources: newSources,
       dest: $("#new-dest").value.trim(),
       conflict: $("#new-conflict").value,
-      top: $("#new-top").checked,
+      position: $("#new-position").value,
     });
     $("#dlg-new").close();
     refresh();
@@ -334,6 +394,7 @@ $("#btn-settings").onclick = async () => {
   $("#set-parallel").value = String(s.maxParallel);
   $("#set-tray").checked = s.closeToTray;
   $("#set-autostart").checked = await invoke("get_autostart");
+  $("#set-default").checked = await invoke("get_default_handler");
   $("#dlg-settings").showModal();
   showShellStatus();
 };
@@ -364,6 +425,17 @@ $("#set-autostart").onchange = async () => {
   }
 };
 
+$("#set-default").onchange = async () => {
+  const box = $("#set-default");
+  try {
+    box.checked = await invoke("set_default_handler", { enabled: box.checked });
+    if (box.checked && !(await invoke("shell_status")).installed) toast("Attiva anche l'integrazione con Esplora risorse, altrimenti Windows non chiama Zcopier.");
+  } catch (err) {
+    box.checked = !box.checked;
+    toast(String(err));
+  }
+};
+
 for (const [btn, install] of [["#shell-install", true], ["#shell-remove", false]]) {
   $(btn).onclick = async () => {
     try {
@@ -384,6 +456,7 @@ $("#dlg-close").addEventListener("close", () => {
 listen("queue", (e) => {
   queue = e.payload;
   if (dragId == null) render();
+  showQuestion();
 });
 listen("confirm-close", () => $("#dlg-close").showModal());
 listen("error", (e) => toast(String(e.payload)));
@@ -407,12 +480,13 @@ function fakeInvoke(cmd) {
       version: 1, paused: false, maxParallel: 1, overall: 0.42,
       jobs: [
         { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
-        { id: 2, kind: "move", sources: ["D:\\Download\\iso"], dest: "F:\\Archivio", conflict: "skip", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
+        { id: 2, kind: "move", sources: ["D:\\Download\\iso"], dest: "F:\\Archivio", conflict: "ask", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
         { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
       ],
     });
   }
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "rename", maxParallel: 1, closeToTray: true });
+  if (cmd === "get_default_handler") return Promise.resolve(false);
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "shell_status") return Promise.resolve({ dllFound: true, installed: false, dllPath: "" });
   if (cmd.startsWith("pick_")) return Promise.resolve(cmd === "pick_folder" ? null : []);

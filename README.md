@@ -14,8 +14,9 @@ copia in parallelo con concorrenza regolata in automatico sul tipo di disco
   toglierlo dalla lista, riprovarlo se è fallito e aggiungerne di nuovi.
   Un job in pausa libera il posto, quindi parte il successivo.
 - **Pausa vera**: la pausa ferma il trasferimento anche a metà file, senza perdere quanto già scritto.
-- **File già esistenti**: per ogni job scegli se tenere entrambi (rinomina in `nome (2).ext`),
-  saltare, sovrascrivere sempre o solo se l'origine è più recente.
+- **File già esistenti**: di serie Zcopier **chiede cosa fare** (con dimensioni e date dei due file
+  e "fai lo stesso per tutti"). Per ogni job puoi invece scegliere una regola fissa: tenere entrambi
+  (rinomina in `nome (2).ext`), saltare, sovrascrivere sempre o solo se l'origine è più recente.
 - **Spostamenti istantanei** sullo stesso volume (rinomina l'intera cartella quando possibile).
   Tra volumi diversi copia, verifica la dimensione e solo dopo cancella l'origine.
 - **Avanzamento**: file, byte, velocità, tempo stimato, file corrente, errori per file,
@@ -28,15 +29,21 @@ copia in parallelo con concorrenza regolata in automatico sul tipo di disco
 
 ## Integrazione con Esplora risorse
 
-Ogni voce esiste in due versioni: **Accoda** (in fondo alla coda) e **In cima alla coda**
-(parte appena finisce il job in corso), sia per la copia sia per lo spostamento.
+Le voci dirette (**… con Zcopier**) avviano il job subito, anche se un altro è in corso.
+Nel sottomenu **Zcopier** trovi le stesse azioni **in fondo alla coda** (aspettano il loro turno)
+o **in cima alla coda** (partono appena si libera un posto), sia per la copia sia per lo spostamento.
 
 | Dove | Voci |
 | --- | --- |
-| Tasto destro su file, cartelle, unità | sottomenu **Zcopier**: Accoda: copia in… / sposta in…, In cima alla coda: copia in… / sposta in… (chiedono la destinazione) |
-| Tasto destro su una cartella, dopo Ctrl+C o Ctrl+X | nello stesso sottomenu: Accoda / In cima alla coda: incolla qui dentro |
-| Tasto destro sullo sfondo di una cartella, dopo Ctrl+C o Ctrl+X | **Accoda a Zcopier: incolla qui**, **Zcopier, in cima alla coda: incolla qui** (spostano se avevi fatto Ctrl+X) |
-| Trascinamento col **tasto destro**, al rilascio | **Accoda a Zcopier: copia qui / sposta qui**, sottomenu **Zcopier, in cima alla coda** con Copia qui / Sposta qui |
+| Tasto destro su file, cartelle, unità | **Copia con Zcopier…**, **Sposta con Zcopier…** (scegli la cartella di destinazione), sottomenu **Zcopier** con le versioni in fondo / in cima alla coda |
+| Tasto destro su una cartella, dopo Ctrl+C o Ctrl+X | nel sottomenu **Zcopier**: incolla qui dentro (subito, in fondo, in cima) |
+| Tasto destro sullo sfondo di una cartella, dopo Ctrl+C o Ctrl+X | **Incolla con Zcopier**, sottomenu **Zcopier** con incolla in fondo / in cima alla coda (spostano se avevi fatto Ctrl+X) |
+| Trascinamento col **tasto destro**, al rilascio | **Copia qui con Zcopier**, **Sposta qui con Zcopier**, sottomenu **Zcopier, in fondo alla coda** e **Zcopier, in cima alla coda** |
+
+**Al posto di Windows** (⚙ Impostazioni → Esplora risorse → *Usa Zcopier al posto di Windows*):
+il normale trascinamento col tasto sinistro e Ctrl+V passano da Zcopier, con le stesse regole
+di Esplora risorse (stessa unità = sposta, unità diversa = copia, Ctrl forza la copia, Maiusc lo
+spostamento). Alt (collegamento) e i trascinamenti da percorsi non su disco restano a Windows.
 
 L'estensione è registrata solo per l'utente corrente (HKCU), senza permessi di amministratore,
 e non esegue copie dentro Esplora risorse: passa il lavoro a `zcopier.exe`, che lo aggiunge alla coda
@@ -55,8 +62,8 @@ L'integrazione si può attivare e disattivare anche dall'app: **⚙ Impostazioni
 Riga di comando:
 
 ```text
-zcopier.exe copy [--conflict rename|skip|overwrite|overwrite-if-newer] [--top] <sorgenti...> <destinazione>
-zcopier.exe move [--ask-dest] [--top] <sorgenti...>
+zcopier.exe copy [--conflict ask|rename|skip|overwrite|overwrite-if-newer] [--top|--now] <sorgenti...> <destinazione>
+zcopier.exe move [--ask-dest] [--top|--now] <sorgenti...>
 zcopier.exe --minimized          (avvio ridotto, usato dall'avvio automatico)
 zcopier.exe --job <file.zcj>
 ```
