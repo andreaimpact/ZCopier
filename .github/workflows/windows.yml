@@ -1,0 +1,87 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the shell extension for the COM test
+        run: cargo build -p zcopier_shell
+
+      - name: Test (queue, engine on NTFS, shell extension via COM)
+        env:
+          ZCOPIER_TEST_REGISTER: "1"
+          ZCOPIER_SHELL_DLL: ${{ github.workspace }}\target\debug\zcopier_shell.dll
+        run: cargo test --workspace
+
+      - name: Build release
+        run: cargo build --release --workspace
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $out = "dist/Zcopier"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item target/release/zcopier.exe $out
+          Copy-Item target/release/zcopier_shell.dll $out
+          Copy-Item scripts/install.ps1, scripts/uninstall.ps1 $out
+          Copy-Item README.md $out/LEGGIMI.md
+          Copy-Item LICENSE, LICENSE-BetterCopy $out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zcopier-portable
+          path: dist/Zcopier
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build installer (NSIS)
+        working-directory: app/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config tauri.installer.conf.json
+
+      - name: Installer upgrades over a DLL that Explorer has loaded
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $dll = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter zcopier_shell.dll -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dll) { throw "DLL non installata" }
+          Write-Host "Installata in $($dll.FullName)"
+          # Keep the DLL loaded in another process, as Explorer does.
+          $holderScript = Join-Path $env:RUNNER_TEMP "hold-dll.ps1"
+          @'
+          param($path)
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern System.IntPtr LoadLibraryW(string p);'
+          if ([W.K]::LoadLibraryW($path) -eq [System.IntPtr]::Zero) { exit 1 }
+          Start-Sleep 120
+          '@ | Set-Content $holderScript
+          $holder = Start-Process pwsh -PassThru -ArgumentList "-NoProfile", "-File", $holderScript, $dll.FullName
+          Start-Sleep 5
+          if ($holder.HasExited) { throw "Il processo di prova non ha caricato la DLL" }
+          $before = (Get-Item $dll.FullName).LastWriteTimeUtc
+          (Get-Item $dll.FullName).LastWriteTimeUtc = [datetime]::UtcNow.AddDays(-1) # mark the old copy
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          Write-Host "Reinstallazione: exit $($p.ExitCode) in $($sw.Elapsed.TotalSeconds) s"
+          Get-ChildItem $dll.DirectoryName | Format-Table Name, Length, LastWriteTimeUtc
+          (Get-Process -Id $holder.Id).Modules | Where-Object ModuleName -like "zcopier*" | Format-Table ModuleName, FileName
+          Write-Host "Data DLL prima: $before"
+          if ($p.ExitCode -ne 0) { throw "Reinstallazione fallita: $($p.ExitCode)" }
+          if (-not (Test-Path $dll.FullName)) { throw "La nuova DLL manca" }
+          if ((Get-Item $dll.FullName).LastWriteTimeUtc -lt [datetime]::UtcNow.AddHours(-12)) { throw "La DLL non e' stata sostituita" }
+          Stop-Process $holder -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zcopier-installer
+          path: target/release/bundle/nsis/*.exe

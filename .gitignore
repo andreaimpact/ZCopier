@@ -1,0 +1,4 @@
+/target
+/dist
+app/src-tauri/gen/
+node_modules/

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zcopier</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Zcopier</h1>
+        <p id="summary" class="muted">Nessun trasferimento in coda</p>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="btn-new" class="primary" title="Aggiungi un nuovo job alla coda">+ Nuovo job</button>
+      <button id="btn-pause-all" title="Mette in pausa tutta la coda">Pausa coda</button>
+      <button id="btn-clear" title="Toglie dalla lista i job conclusi">Pulisci conclusi</button>
+      <button id="btn-compact" title="Mostra i job su una riga con le due barre" aria-pressed="false">Compatta</button>
+      <button id="btn-settings" class="icon" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
+    </div>
+  </header>
+  <!-- Compact view: whole queue, current job, collapsible list of the rest -->
+  <section id="mini" class="mini" aria-label="Vista compatta">
+    <div class="mini-head">
+      <span class="logo small" aria-hidden="true"></span>
+      <span class="mini-sum" id="mini-sum"></span>
+      <div class="mini-actions">
+        <button class="ib" id="mini-new" data-icon="plus" title="Nuovo job" aria-label="Nuovo job"></button>
+        <button class="ib" id="mini-pause-all" data-icon="pause" title="Pausa coda" aria-label="Pausa coda"></button>
+        <button class="ib" id="mini-expand" data-icon="expand" title="Vista estesa" aria-label="Vista estesa"></button>
+        <button class="ib" id="mini-settings" data-icon="gear" title="Impostazioni" aria-label="Impostazioni"></button>
+      </div>
+    </div>
+    <div class="mini-block" id="mini-total">
+      <div class="mini-line"><b>Totale</b><span class="mini-pct" id="mini-total-pct"></span></div>
+      <div class="progress mini-progress"><div class="fill" id="mini-total-fill"></div></div>
+      <div class="mini-meta" id="mini-total-meta"></div>
+    </div>
+    <div class="mini-block" id="mini-job">
+      <div class="mini-line">
+        <span class="mini-job-title" id="mini-job-title"></span>
+        <span class="mini-pct" id="mini-job-pct"></span>
+        <button class="ib" id="mini-job-pause" data-icon="pause" title="Pausa" aria-label="Pausa"></button>
+        <button class="ib" id="mini-job-cancel" data-icon="stop" title="Annulla il job" aria-label="Annulla il job"></button>
+      </div>
+      <div class="progress mini-progress"><div class="fill" id="mini-job-fill"></div></div>
+      <div class="mini-meta" id="mini-job-meta"></div>
+    </div>
+    <details id="mini-queue" class="mini-queue">
+      <summary id="mini-queue-sum"></summary>
+      <ol id="mini-list"></ol>
+    </details>
+  </section>
+
+  <section class="qpanel" id="qpanel" hidden aria-label="Avanzamento di tutta la coda">
+    <div class="qhead">
+      <span class="qtitle">Tutta la coda</span>
+      <span class="qpct" id="q-pct"></span>
+    </div>
+    <div class="progress qbar"><div class="fill" id="overall-fill"></div></div>
+    <div class="stats qstats">
+      <span id="q-bytes"></span>
+      <span id="q-speed"></span>
+      <span id="q-elapsed"></span>
+      <span id="q-eta"></span>
+    </div>
+  </section>
+
+  <main>
+    <ol id="jobs" class="jobs" aria-label="Coda dei trasferimenti"></ol>
+    <div id="empty" class="empty">
+      <div class="empty-art" aria-hidden="true"></div>
+      <h2>La coda è vuota</h2>
+      <p>Trascina qui file o cartelle, usa <b>+ Nuovo job</b>, oppure in Esplora risorse
+        fai clic destro e scegli <b>Zcopier</b>. Trascinando col tasto destro trovi
+        <b>Accoda a Zcopier</b> e <b>Zcopier, in cima alla coda</b>.</p>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <!-- New job -->
+  <dialog id="dlg-new">
+    <form method="dialog" id="form-new">
+      <h2>Nuovo job</h2>
+      <div class="seg" role="radiogroup" aria-label="Operazione">
+        <label><input type="radio" name="kind" value="copy" checked> Copia</label>
+        <label><input type="radio" name="kind" value="move"> Sposta</label>
+      </div>
+      <label class="field-label">Da copiare</label>
+      <ul id="new-sources" class="sources"></ul>
+      <div class="row">
+        <button type="button" id="new-add-files">Aggiungi file…</button>
+        <button type="button" id="new-add-folders">Aggiungi cartelle…</button>
+      </div>
+      <label class="field-label" for="new-dest">Destinazione</label>
+      <div class="row">
+        <input id="new-dest" type="text" placeholder="Cartella di destinazione" spellcheck="false">
+        <button type="button" id="new-pick-dest">Scegli…</button>
+      </div>
+      <ul id="new-extra-dests" class="sources"></ul>
+      <div class="row">
+        <button type="button" id="new-add-dest" title="Copia gli stessi file anche in altre cartelle">+ Altra destinazione…</button>
+        <span class="muted small-inline">Un job per destinazione, eseguiti in parallelo</span>
+      </div>
+      <label class="field-label" for="new-conflict">Se un file esiste già</label>
+      <select id="new-conflict"></select>
+      <label class="field-label" for="new-position">Quando farlo</label>
+      <select id="new-position">
+        <option value="end">In fondo alla coda</option>
+        <option value="top">In cima alla coda (parte appena si libera un posto)</option>
+        <option value="now">Subito, anche se c'è già un job in corso</option>
+      </select>
+      <p id="new-error" class="error" hidden></p>
+      <div class="row end">
+        <button type="button" id="new-cancel">Annulla</button>
+        <button type="submit" class="primary" id="new-ok">Aggiungi alla coda</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="dlg-settings">
+    <form method="dialog" id="form-settings">
+      <h2>Impostazioni</h2>
+      <label class="field-label" for="set-conflict">Regola predefinita se un file esiste già</label>
+      <select id="set-conflict"></select>
+      <label class="field-label" for="set-parallel">Job eseguiti contemporaneamente</label>
+      <select id="set-parallel">
+        <option value="1">1 (consigliato)</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+      </select>
+      <label class="check"><input type="checkbox" id="set-by-disk"> Avvia subito, in parallelo, i job su dischi diversi da quelli già in uso</label>
+      <h3>Avvio e chiusura</h3>
+      <label class="check"><input type="checkbox" id="set-autostart"> Avvia Zcopier con Windows (ridotto nell'area di notifica)</label>
+      <label class="check"><input type="checkbox" id="set-tray"> Chiudendo la finestra, riducila nell'area di notifica invece di uscire</label>
+      <h3>Esplora risorse</h3>
+      <p id="shell-status" class="muted">Verifica in corso…</p>
+      <div class="row">
+        <button type="button" id="shell-install">Attiva integrazione</button>
+        <button type="button" id="shell-remove">Disattiva</button>
+      </div>
+      <label class="check"><input type="checkbox" id="set-default"> Usa Zcopier al posto di Windows per copiare e spostare (trascinamento normale e Ctrl+V in Esplora risorse)</label>
+      <p class="muted small">Per usare Windows una volta, trascina col tasto destro e scegli le voci di Windows. Serve l'integrazione attiva.</p>
+      <div class="row end">
+        <button type="submit" class="primary">Chiudi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- A file already exists: ask what to do -->
+  <dialog id="dlg-ask">
+    <form method="dialog" id="form-ask">
+      <h2>Il file esiste già</h2>
+      <p class="ask-job muted"></p>
+      <p><b class="ask-name"></b> è già presente in <span class="ask-dir"></span>.</p>
+      <table class="ask-compare">
+        <tr><th></th><th>Dimensione</th><th>Modificato</th></tr>
+        <tr><td>Nuovo (origine)</td><td class="ask-src-size"></td><td class="ask-src-date"></td></tr>
+        <tr><td>Esistente (destinazione)</td><td class="ask-dest-size"></td><td class="ask-dest-date"></td></tr>
+      </table>
+      <label class="check"><input type="checkbox" id="ask-all"> Fai lo stesso per tutti i file uguali di questo job</label>
+      <div class="row end wrap">
+        <button value="cancel-job" class="danger">Annulla il job</button>
+        <button value="skip">Salta</button>
+        <button value="rename">Tieni entrambi</button>
+        <button value="overwrite-if-newer">Sostituisci se più recente</button>
+        <button value="overwrite" class="primary">Sostituisci</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Close confirmation -->
+  <dialog id="dlg-close">
+    <form method="dialog">
+      <h2>Ci sono trasferimenti in corso</h2>
+      <p>Se esci da Zcopier adesso, i job in corso vengono interrotti e quelli in coda non partono.</p>
+      <div class="row end">
+        <button value="stay" class="primary">Resta aperto</button>
+        <button value="quit" class="danger" id="close-quit">Interrompi ed esci</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="tpl-job">
+    <li class="job" draggable="false">
+      <div class="handle" title="Trascina per riordinare" aria-hidden="true" draggable="true">⋮⋮</div>
+      <div class="body">
+        <div class="top">
+          <span class="kind"></span>
+          <span class="title"></span>
+          <span class="chip"></span>
+        </div>
+        <div class="route">
+          <span class="arrow">→</span>
+          <a href="#" class="dest" title="Apri la cartella di destinazione"></a>
+        </div>
+        <div class="bars">
+          <div class="bar-row job-row">
+            <span class="bar-label">Job</span>
+            <div class="progress"><div class="fill job-fill"></div></div>
+            <span class="bar-pct job-pct"></span>
+          </div>
+          <div class="bar-row file-row">
+            <span class="bar-label">File</span>
+            <div class="progress thin"><div class="fill file-fill"></div></div>
+            <span class="bar-pct file-pct"></span>
+          </div>
+        </div>
+        <div class="stats">
+          <span class="files"></span>
+          <span class="bytes"></span>
+          <span class="speed"></span>
+          <span class="elapsed"></span>
+          <span class="eta"></span>
+        </div>
+        <div class="current muted"></div>
+        <details class="failures" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
+      </div>
+      <div class="controls">
+        <select class="conflict" title="Se un file esiste già"></select>
+        <div class="btns">
+          <button class="b-up icon" title="Sposta su">▲</button>
+          <button class="b-down icon" title="Sposta giù">▼</button>
+          <button class="b-pause" title="Pausa">Pausa</button>
+          <button class="b-resume" title="Riprendi">Riprendi</button>
+          <button class="b-retry" title="Rimetti in coda">Riprova</button>
+          <button class="b-cancel" title="Annulla il job">Annulla</button>
+          <button class="b-remove icon" title="Togli dalla lista">✕</button>
+        </div>
+      </div>
+    </li>
+  </template>
+
+  <script src="main.js"></script>
+</body>
+</html>
