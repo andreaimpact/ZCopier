@@ -1,0 +1,22 @@
+[package]
+name = "zcopier"
+description = "Zcopier - gestore di copia con coda per Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+zcopier_core = { path = "../../crates/zcopier_core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+default = ["custom-protocol"]
+# Serve the UI from the binary (needed when building with plain `cargo build`).
+custom-protocol = ["tauri/custom-protocol"]

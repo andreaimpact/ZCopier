@@ -1,0 +1,563 @@
+//! The editable job queue: add, reorder, hold, pause, resume, cancel, remove, retry.
+//!
+//! A scheduler thread starts the first `Queued` job whenever fewer than
+//! `max_parallel` jobs are actually running. A paused job does not take a
+//! slot, so pausing one job lets the next one start.
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::model::*;
+
+/// Runs a single job. The real implementation is the Windows copy engine;
+/// tests use a fake.
+pub trait Executor: Send + Sync + 'static {
+    fn run(&self, spec: &JobSpec, control: &JobControl, progress: &LiveProgress) -> JobOutcome;
+}
+
+struct Job {
+    id: u64,
+    spec: JobSpec,
+    status: JobStatus,
+    control: Arc<JobControl>,
+    progress: Arc<LiveProgress>,
+    failures: Vec<(std::path::PathBuf, String)>,
+    /// Removed by the user while still running: drop it when the engine returns.
+    removed: bool,
+    speed: SpeedMeter,
+}
+
+#[derive(Default)]
+struct SpeedMeter {
+    last: Option<(Instant, u64)>,
+    ema: f64,
+}
+
+impl SpeedMeter {
+    fn sample(&mut self, bytes: u64, running: bool) -> f64 {
+        let now = Instant::now();
+        if !running {
+            self.last = None;
+            self.ema = 0.0;
+            return 0.0;
+        }
+        match self.last {
+            Some((t, b)) => {
+                let dt = now.duration_since(t).as_secs_f64();
+                if dt >= 0.2 {
+                    let inst = bytes.saturating_sub(b) as f64 / dt;
+                    self.ema = if self.ema == 0.0 { inst } else { self.ema * 0.7 + inst * 0.3 };
+                    self.last = Some((now, bytes));
+                }
+            }
+            None => self.last = Some((now, bytes)),
+        }
+        self.ema
+    }
+}
+
+struct State {
+    jobs: Vec<Job>,
+    next_id: u64,
+    paused: bool,
+    max_parallel: usize,
+    version: u64,
+    shutdown: bool,
+}
+
+impl State {
+    fn bump(&mut self) {
+        self.version += 1;
+    }
+
+    fn find(&mut self, id: u64) -> Option<&mut Job> {
+        self.jobs.iter_mut().find(|j| j.id == id)
+    }
+
+    fn running_count(&self) -> usize {
+        self.jobs.iter().filter(|j| j.status == JobStatus::Running).count()
+    }
+}
+
+struct Shared {
+    state: Mutex<State>,
+    wake: Condvar,
+}
+
+/// Cheap to clone handle to the queue.
+#[derive(Clone)]
+pub struct Queue {
+    shared: Arc<Shared>,
+}
+
+impl Queue {
+    /// Creates the queue and starts its scheduler thread.
+    pub fn new<E: Executor>(executor: E) -> Queue {
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                jobs: Vec::new(),
+                next_id: 1,
+                paused: false,
+                max_parallel: 1,
+                version: 0,
+                shutdown: false,
+            }),
+            wake: Condvar::new(),
+        });
+        let q = Queue { shared };
+        let sched = q.clone();
+        let executor = Arc::new(executor);
+        thread::Builder::new()
+            .name("zcopier-scheduler".into())
+            .spawn(move || sched.scheduler_loop(executor))
+            .expect("failed to start scheduler");
+        q
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.shared.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn changed(&self, mut st: MutexGuard<'_, State>) {
+        st.bump();
+        drop(st);
+        self.shared.wake.notify_all();
+    }
+
+    fn scheduler_loop(&self, executor: Arc<dyn ExecutorDyn>) {
+        loop {
+            let (id, spec, control, progress) = {
+                let mut st = self.lock();
+                loop {
+                    if st.shutdown {
+                        return;
+                    }
+                    if !st.paused && st.running_count() < st.max_parallel {
+                        if let Some(job) = st.jobs.iter_mut().find(|j| j.status == JobStatus::Queued) {
+                            job.status = JobStatus::Running;
+                            job.control.set_paused(false);
+                            let picked = (job.id, job.spec.clone(), job.control.clone(), job.progress.clone());
+                            st.bump();
+                            break picked;
+                        }
+                    }
+                    st = self.shared.wake.wait_timeout(st, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+            };
+            let q = self.clone();
+            let exec = executor.clone();
+            thread::Builder::new()
+                .name(format!("zcopier-job-{id}"))
+                .spawn(move || {
+                    let outcome = exec.run_dyn(&spec, &control, &progress);
+                    progress.set_phase(Phase::Finished);
+                    let mut st = q.lock();
+                    if let Some(pos) = st.jobs.iter().position(|j| j.id == id) {
+                        if st.jobs[pos].removed {
+                            st.jobs.remove(pos);
+                        } else {
+                            let job = &mut st.jobs[pos];
+                            job.status = if outcome.cancelled {
+                                JobStatus::Cancelled
+                            } else if outcome.failures.is_empty() {
+                                JobStatus::Done
+                            } else {
+                                JobStatus::Failed
+                            };
+                            job.failures = outcome.failures;
+                        }
+                    }
+                    q.changed(st);
+                })
+                .expect("failed to start job thread");
+        }
+    }
+
+    /// Adds a job at the end of the queue and returns its id.
+    pub fn add(&self, spec: JobSpec) -> u64 {
+        let mut st = self.lock();
+        let id = st.next_id;
+        st.next_id += 1;
+        st.jobs.push(Job {
+            id,
+            spec,
+            status: JobStatus::Queued,
+            control: Arc::new(JobControl::new()),
+            progress: Arc::new(LiveProgress::new()),
+            failures: Vec::new(),
+            removed: false,
+            speed: SpeedMeter::default(),
+        });
+        self.changed(st);
+        id
+    }
+
+    /// Moves a job to `index` in the visible order (clamped).
+    pub fn move_to(&self, id: u64, index: usize) -> bool {
+        let mut st = self.lock();
+        let Some(pos) = st.jobs.iter().position(|j| j.id == id && !j.removed) else {
+            return false;
+        };
+        let job = st.jobs.remove(pos);
+        let index = index.min(st.jobs.len());
+        st.jobs.insert(index, job);
+        self.changed(st);
+        true
+    }
+
+    /// Pauses a running job, or holds a queued one.
+    pub fn pause(&self, id: u64) -> bool {
+        let mut st = self.lock();
+        let Some(job) = st.find(id) else { return false };
+        match job.status {
+            JobStatus::Running => {
+                job.control.set_paused(true);
+                job.status = JobStatus::Paused;
+            }
+            JobStatus::Queued => job.status = JobStatus::Held,
+            _ => return false,
+        }
+        self.changed(st);
+        true
+    }
+
+    /// Resumes a paused job, or releases a held one.
+    pub fn resume(&self, id: u64) -> bool {
+        let mut st = self.lock();
+        let Some(job) = st.find(id) else { return false };
+        match job.status {
+            JobStatus::Paused => {
+                job.control.set_paused(false);
+                job.status = JobStatus::Running;
+            }
+            JobStatus::Held => job.status = JobStatus::Queued,
+            _ => return false,
+        }
+        self.changed(st);
+        true
+    }
+
+    /// Stops a job. A running job stops at the next file boundary or sooner.
+    pub fn cancel(&self, id: u64) -> bool {
+        let mut st = self.lock();
+        let Some(job) = st.find(id) else { return false };
+        match job.status {
+            JobStatus::Running | JobStatus::Paused => {
+                job.control.cancel();
+                // Status becomes Cancelled when the engine returns.
+            }
+            JobStatus::Queued | JobStatus::Held => job.status = JobStatus::Cancelled,
+            _ => return false,
+        }
+        self.changed(st);
+        true
+    }
+
+    /// Removes a job from the list, cancelling it first if it is active.
+    pub fn remove(&self, id: u64) -> bool {
+        let mut st = self.lock();
+        let Some(pos) = st.jobs.iter().position(|j| j.id == id) else {
+            return false;
+        };
+        if st.jobs[pos].status.is_active() {
+            let job = &mut st.jobs[pos];
+            job.removed = true;
+            job.control.cancel();
+        } else {
+            st.jobs.remove(pos);
+        }
+        self.changed(st);
+        true
+    }
+
+    /// Puts a finished (failed or cancelled) job back in the queue.
+    pub fn retry(&self, id: u64) -> bool {
+        let mut st = self.lock();
+        let Some(job) = st.find(id) else { return false };
+        if !matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
+            return false;
+        }
+        job.status = JobStatus::Queued;
+        job.control = Arc::new(JobControl::new());
+        job.progress.reset();
+        job.failures.clear();
+        self.changed(st);
+        true
+    }
+
+    /// Changes the conflict rule of a job that has not started yet.
+    pub fn set_conflict(&self, id: u64, conflict: ConflictPolicy) -> bool {
+        let mut st = self.lock();
+        let Some(job) = st.find(id) else { return false };
+        if !matches!(job.status, JobStatus::Queued | JobStatus::Held) {
+            return false;
+        }
+        job.spec.conflict = conflict;
+        self.changed(st);
+        true
+    }
+
+    /// Pauses everything: running jobs pause and no new job starts.
+    pub fn pause_all(&self) {
+        let mut st = self.lock();
+        st.paused = true;
+        for job in st.jobs.iter_mut().filter(|j| j.status == JobStatus::Running) {
+            job.control.set_paused(true);
+            job.status = JobStatus::Paused;
+        }
+        self.changed(st);
+    }
+
+    /// Resumes the queue and every paused job.
+    pub fn resume_all(&self) {
+        let mut st = self.lock();
+        st.paused = false;
+        for job in st.jobs.iter_mut().filter(|j| j.status == JobStatus::Paused) {
+            job.control.set_paused(false);
+            job.status = JobStatus::Running;
+        }
+        self.changed(st);
+    }
+
+    pub fn clear_finished(&self) {
+        let mut st = self.lock();
+        st.jobs.retain(|j| !j.status.is_finished());
+        self.changed(st);
+    }
+
+    pub fn set_max_parallel(&self, n: usize) {
+        let mut st = self.lock();
+        st.max_parallel = n.clamp(1, 8);
+        self.changed(st);
+    }
+
+    /// True when some job is running, paused or waiting.
+    pub fn has_pending_work(&self) -> bool {
+        self.lock()
+            .jobs
+            .iter()
+            .any(|j| !j.removed && !j.status.is_finished())
+    }
+
+    pub fn snapshot(&self) -> QueueView {
+        let mut st = self.lock();
+        let mut total = 0u64;
+        let mut done = 0u64;
+        let mut any_active = false;
+        let paused = st.paused;
+        let jobs: Vec<JobView> = st
+            .jobs
+            .iter_mut()
+            .filter(|j| !j.removed)
+            .map(|j| {
+                let p = &j.progress;
+                let total_bytes = p.total_bytes.load(std::sync::atomic::Ordering::Relaxed);
+                let bytes_done = p.bytes_done.load(std::sync::atomic::Ordering::Relaxed).min(total_bytes.max(1));
+                let running = j.status == JobStatus::Running;
+                let bps = j.speed.sample(bytes_done, running);
+                if j.status.is_active() {
+                    any_active = true;
+                    total += total_bytes;
+                    done += bytes_done;
+                }
+                let eta = if running && bps > 1.0 && total_bytes > bytes_done {
+                    Some(((total_bytes - bytes_done) as f64 / bps).ceil() as u64)
+                } else {
+                    None
+                };
+                JobView {
+                    id: j.id,
+                    kind: j.spec.kind,
+                    sources: j.spec.sources.iter().map(|s| display_path(s)).collect(),
+                    dest: display_path(&j.spec.dest),
+                    conflict: j.spec.conflict,
+                    status: j.status,
+                    phase: p.phase(),
+                    total_files: p.total_files.load(std::sync::atomic::Ordering::Relaxed),
+                    total_bytes,
+                    files_done: p.files_done.load(std::sync::atomic::Ordering::Relaxed),
+                    bytes_done,
+                    files_skipped: p.files_skipped.load(std::sync::atomic::Ordering::Relaxed),
+                    current: p.current(),
+                    bytes_per_sec: bps,
+                    eta_secs: eta,
+                    failures: j
+                        .failures
+                        .iter()
+                        .take(200)
+                        .map(|(path, e)| FailureView { path: display_path(path), error: e.clone() })
+                        .collect(),
+                    failure_count: j.failures.len(),
+                }
+            })
+            .collect();
+        QueueView {
+            version: st.version,
+            paused,
+            max_parallel: st.max_parallel,
+            jobs,
+            overall: if any_active && total > 0 { Some(done as f64 / total as f64) } else if any_active { Some(0.0) } else { None },
+        }
+    }
+
+    /// Cancels everything and stops the scheduler.
+    pub fn shutdown(&self) {
+        let mut st = self.lock();
+        st.shutdown = true;
+        for job in st.jobs.iter() {
+            job.control.cancel();
+        }
+        self.changed(st);
+    }
+}
+
+/// Object-safe form of [`Executor`].
+trait ExecutorDyn: Send + Sync {
+    fn run_dyn(&self, spec: &JobSpec, control: &JobControl, progress: &LiveProgress) -> JobOutcome;
+}
+
+impl<E: Executor> ExecutorDyn for E {
+    fn run_dyn(&self, spec: &JobSpec, control: &JobControl, progress: &LiveProgress) -> JobOutcome {
+        self.run(spec, control, progress)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
+
+    /// Fake engine: "copies" `steps` chunks of 10 bytes, 20 ms each, honouring pause/cancel.
+    struct Fake {
+        steps: u64,
+        fail_on: Option<&'static str>,
+    }
+
+    impl Executor for Fake {
+        fn run(&self, spec: &JobSpec, control: &JobControl, progress: &LiveProgress) -> JobOutcome {
+            progress.set_phase(Phase::Copying);
+            progress.total_bytes.store(self.steps * 10, Ordering::SeqCst);
+            progress.total_files.store(self.steps as usize, Ordering::SeqCst);
+            for _ in 0..self.steps {
+                if !control.wait_if_paused() {
+                    return JobOutcome { failures: vec![], cancelled: true };
+                }
+                thread::sleep(Duration::from_millis(20));
+                progress.bytes_done.fetch_add(10, Ordering::SeqCst);
+                progress.files_done.fetch_add(1, Ordering::SeqCst);
+            }
+            let failures = match self.fail_on {
+                Some(name) if spec.dest.to_string_lossy() == name => vec![(PathBuf::from("x"), "boom".into())],
+                _ => vec![],
+            };
+            JobOutcome { failures, cancelled: false }
+        }
+    }
+
+    fn spec(dest: &str) -> JobSpec {
+        JobSpec {
+            kind: JobKind::Copy,
+            sources: vec![PathBuf::from("src")],
+            dest: PathBuf::from(dest),
+            conflict: ConflictPolicy::Rename,
+            clear_clipboard: false,
+        }
+    }
+
+    fn status(q: &Queue, id: u64) -> Option<JobStatus> {
+        q.snapshot().jobs.iter().find(|j| j.id == id).map(|j| j.status)
+    }
+
+    fn wait_for(q: &Queue, id: u64, want: JobStatus) {
+        for _ in 0..300 {
+            if status(q, id) == Some(want) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("job {id} never reached {want:?}, is {:?}", status(q, id));
+    }
+
+    #[test]
+    fn runs_jobs_in_order_one_at_a_time() {
+        let q = Queue::new(Fake { steps: 5, fail_on: Some("bad") });
+        let a = q.add(spec("a"));
+        let b = q.add(spec("bad"));
+        wait_for(&q, a, JobStatus::Running);
+        assert_eq!(status(&q, b), Some(JobStatus::Queued));
+        wait_for(&q, a, JobStatus::Done);
+        wait_for(&q, b, JobStatus::Failed);
+        let snap = q.snapshot();
+        assert_eq!(snap.jobs[1].failure_count, 1);
+        assert_eq!(snap.jobs[0].bytes_done, 50);
+    }
+
+    #[test]
+    fn reorder_changes_what_runs_next() {
+        let q = Queue::new(Fake { steps: 5, fail_on: None });
+        q.pause_all();
+        let a = q.add(spec("a"));
+        let b = q.add(spec("b"));
+        assert!(q.move_to(b, 0));
+        assert_eq!(q.snapshot().jobs.iter().map(|j| j.id).collect::<Vec<_>>(), vec![b, a]);
+        q.resume_all();
+        wait_for(&q, b, JobStatus::Running);
+        assert_eq!(status(&q, a), Some(JobStatus::Queued));
+    }
+
+    #[test]
+    fn pause_frees_the_slot_and_resume_continues() {
+        let q = Queue::new(Fake { steps: 20, fail_on: None });
+        let a = q.add(spec("a"));
+        let b = q.add(spec("b"));
+        wait_for(&q, a, JobStatus::Running);
+        assert!(q.pause(a));
+        wait_for(&q, b, JobStatus::Running);
+        thread::sleep(Duration::from_millis(60)); // let the in-flight step land
+        let before = q.snapshot().jobs[0].bytes_done;
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(q.snapshot().jobs[0].bytes_done, before, "paused job must not progress");
+        assert!(q.resume(a));
+        wait_for(&q, a, JobStatus::Done);
+        wait_for(&q, b, JobStatus::Done);
+    }
+
+    #[test]
+    fn hold_cancel_remove_retry() {
+        let q = Queue::new(Fake { steps: 10, fail_on: None });
+        let a = q.add(spec("a"));
+        let b = q.add(spec("b"));
+        let c = q.add(spec("c"));
+        assert!(q.pause(b) || status(&q, b) == Some(JobStatus::Running));
+        wait_for(&q, a, JobStatus::Running);
+        assert!(q.cancel(a));
+        wait_for(&q, a, JobStatus::Cancelled);
+        // b is held, so c runs next
+        wait_for(&q, c, JobStatus::Running);
+        assert_eq!(status(&q, b), Some(JobStatus::Held));
+        assert!(q.remove(c));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(status(&q, c), None);
+        assert!(q.retry(a));
+        wait_for(&q, a, JobStatus::Done);
+        assert!(q.resume(b));
+        wait_for(&q, b, JobStatus::Done);
+        q.clear_finished();
+        assert!(q.snapshot().jobs.is_empty());
+        assert!(!q.has_pending_work());
+    }
+
+    #[test]
+    fn conflict_editable_only_before_start() {
+        let q = Queue::new(Fake { steps: 10, fail_on: None });
+        q.pause_all();
+        let a = q.add(spec("a"));
+        assert!(q.set_conflict(a, ConflictPolicy::Skip));
+        assert_eq!(q.snapshot().jobs[0].conflict, ConflictPolicy::Skip);
+        q.resume_all();
+        wait_for(&q, a, JobStatus::Running);
+        assert!(!q.set_conflict(a, ConflictPolicy::Overwrite));
+    }
+}
