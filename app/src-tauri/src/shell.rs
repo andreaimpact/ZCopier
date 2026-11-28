@@ -75,6 +75,28 @@ mod imp {
         }
     }
 
+    /// Read by zcopier_shell.dll: when 1, Zcopier takes over plain drag and
+    /// drop and Ctrl+V in Explorer.
+    const SETTINGS_KEY: &str = r"HKCU\Software\Zcopier";
+
+    pub fn default_handler_enabled() -> bool {
+        Command::new("reg")
+            .args(["query", SETTINGS_KEY, "/v", "DefaultHandler"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("0x1"))
+            .unwrap_or(false)
+    }
+
+    pub fn set_default_handler(on: bool) -> Result<(), String> {
+        let v = if on { "1" } else { "0" };
+        if reg(&["add", SETTINGS_KEY, "/v", "DefaultHandler", "/t", "REG_DWORD", "/d", v, "/f"]) {
+            Ok(())
+        } else {
+            Err("Non riesco a salvare l'impostazione nel registro.".into())
+        }
+    }
+
     pub fn set_installed(install: bool) -> Result<(), String> {
         let dll = dll_path();
         if !dll.exists() {
@@ -110,9 +132,17 @@ mod imp {
         false
     }
 
+    pub fn default_handler_enabled() -> bool {
+        false
+    }
+
+    pub fn set_default_handler(_on: bool) -> Result<(), String> {
+        Err("Esiste solo su Windows.".into())
+    }
+
     pub fn set_autostart(_on: bool) -> Result<(), String> {
         Err("L'avvio automatico esiste solo su Windows.".into())
     }
 }
 
-pub use imp::{autostart_enabled, set_autostart, set_installed, status};
+pub use imp::{autostart_enabled, default_handler_enabled, set_autostart, set_default_handler, set_installed, status};

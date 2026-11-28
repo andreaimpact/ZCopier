@@ -58,9 +58,8 @@ pub fn ensure_long_path(path: &Path) -> PathBuf {
     
     let abs_str = abs_path.to_string_lossy().replace('/', "\\");
     
-    if abs_str.starts_with(r"\\") {
+    if let Some(unc_part) = abs_str.strip_prefix(r"\\") {
         // UNC path: \\server\share\path -> \\?\UNC\server\share\path
-        let unc_part = &abs_str[2..];
         PathBuf::from(format!(r"\\?\UNC\{}", unc_part))
     } else {
         PathBuf::from(format!(r"\\?\{}", abs_str))

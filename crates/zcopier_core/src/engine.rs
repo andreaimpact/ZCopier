@@ -97,13 +97,30 @@ enum Plan {
     Skip,
 }
 
-fn plan_file(item: &CopyItem, policy: ConflictPolicy) -> Plan {
+/// FILETIME (100 ns since 1601) to seconds since 1970.
+fn filetime_to_unix(ft: u64) -> Option<i64> {
+    (ft > 0).then(|| (ft / 10_000_000) as i64 - 11_644_473_600)
+}
+
+fn plan_file(item: &CopyItem, ctx: &Ctx) -> Plan {
     let existing = match fs::metadata(&item.dest_path) {
         Ok(m) => m,
         Err(_) => return Plan::Copy { dest: item.dest_path.clone(), replace: false },
     };
+    let mut policy = ctx.conflict;
+    if policy == ConflictPolicy::Ask {
+        let question = ConflictQuestion {
+            src: display_path(&item.src_path),
+            dest: display_path(&item.dest_path),
+            src_size: item.size,
+            dest_size: existing.len(),
+            src_modified: filetime_to_unix(item.last_write_time),
+            dest_modified: filetime_to_unix(existing.last_write_time()),
+        };
+        policy = ctx.control.resolve(&question);
+    }
     match policy {
-        ConflictPolicy::Skip => Plan::Skip,
+        ConflictPolicy::Skip | ConflictPolicy::Ask => Plan::Skip,
         ConflictPolicy::Overwrite => Plan::Copy { dest: item.dest_path.clone(), replace: true },
         ConflictPolicy::OverwriteIfNewer => {
             if item.last_write_time > existing.last_write_time() {
@@ -143,7 +160,7 @@ fn copy_one(item: &CopyItem, ctx: &Ctx) -> Option<PathBuf> {
         return None;
     }
     ctx.progress.set_current(display_path(&item.src_path));
-    let (dest, replace) = match plan_file(item, ctx.conflict) {
+    let (dest, replace) = match plan_file(item, ctx) {
         Plan::Skip => {
             ctx.progress.files_skipped.fetch_add(1, Ordering::Relaxed);
             ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);
@@ -198,7 +215,7 @@ fn rename_one(item: &CopyItem, ctx: &Ctx) {
         return;
     }
     ctx.progress.set_current(display_path(&item.src_path));
-    let (dest, replace) = match plan_file(item, ctx.conflict) {
+    let (dest, replace) = match plan_file(item, ctx) {
         Plan::Skip => {
             ctx.progress.files_skipped.fetch_add(1, Ordering::Relaxed);
             ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);

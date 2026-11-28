@@ -25,6 +25,10 @@ struct Job {
     failures: Vec<(std::path::PathBuf, String)>,
     /// Removed by the user while still running: drop it when the engine returns.
     removed: bool,
+    /// Start even when every slot is busy ("copy here" from Explorer).
+    force: bool,
+    question: Option<ConflictQuestion>,
+    answer: Option<ConflictAnswer>,
     speed: SpeedMeter,
 }
 
@@ -133,10 +137,13 @@ impl Queue {
                     if st.shutdown {
                         return;
                     }
-                    if !st.paused && st.running_count() < st.max_parallel {
-                        if let Some(job) = st.jobs.iter_mut().find(|j| j.status == JobStatus::Queued) {
+                    let free = !st.paused && st.running_count() < st.max_parallel;
+                    if let Some(job) = st.jobs.iter_mut().find(|j| j.status == JobStatus::Queued && (free || j.force)) {
+                        {
                             job.status = JobStatus::Running;
+                            job.force = false;
                             job.control.set_paused(false);
+                            job.control.set_resolver(Some(self.resolver_for(job.id)));
                             let picked = (job.id, job.spec.clone(), job.control.clone(), job.progress.clone());
                             st.bump();
                             break picked;
@@ -174,21 +181,73 @@ impl Queue {
         }
     }
 
+    /// Builds the callback the engine uses to ask about a conflict: it
+    /// publishes the question on the job and waits for [`Queue::answer`].
+    fn resolver_for(&self, id: u64) -> ConflictResolver {
+        let q = self.clone();
+        Arc::new(move |question: &ConflictQuestion| {
+            let mut st = q.lock();
+            let job = st.find(id)?;
+            job.answer = None;
+            job.question = Some(question.clone());
+            let control = job.control.clone();
+            st.bump();
+            q.shared.wake.notify_all();
+            loop {
+                if control.is_cancelled() {
+                    if let Some(job) = st.find(id) {
+                        job.question = None;
+                    }
+                    return None;
+                }
+                let job = st.find(id)?;
+                if let Some(a) = job.answer.take() {
+                    job.question = None;
+                    st.bump();
+                    return Some(a);
+                }
+                st = q.shared.wake.wait_timeout(st, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        })
+    }
+
+    /// Answers the conflict question a job is waiting on.
+    pub fn answer(&self, id: u64, answer: ConflictAnswer) -> bool {
+        let mut st = self.lock();
+        let Some(job) = st.find(id) else { return false };
+        if job.question.is_none() || answer.choice == ConflictPolicy::Ask {
+            return false;
+        }
+        job.answer = Some(answer);
+        self.changed(st);
+        true
+    }
+
+    /// True when some job waits for an answer about a conflict.
+    pub fn has_question(&self) -> bool {
+        self.lock().jobs.iter().any(|j| j.question.is_some())
+    }
+
     /// Adds a job at the end of the queue and returns its id.
     pub fn add(&self, spec: JobSpec) -> u64 {
-        self.insert(spec, false)
+        self.insert(spec, Position::End)
     }
 
     /// Adds a job ahead of every waiting job, so it is the next to start.
     pub fn add_top(&self, spec: JobSpec) -> u64 {
-        self.insert(spec, true)
+        self.insert(spec, Position::Top)
     }
 
-    fn insert(&self, spec: JobSpec, top: bool) -> u64 {
+    /// Adds a job wherever `position` says.
+    pub fn add_at(&self, spec: JobSpec, position: Position) -> u64 {
+        self.insert(spec, position)
+    }
+
+    fn insert(&self, spec: JobSpec, position: Position) -> u64 {
         let mut st = self.lock();
         let id = st.next_id;
         st.next_id += 1;
-        let index = if top {
+        let index = if position != Position::End {
             st.jobs
                 .iter()
                 .position(|j| matches!(j.status, JobStatus::Queued | JobStatus::Held))
@@ -204,6 +263,9 @@ impl Queue {
             progress: Arc::new(LiveProgress::new()),
             failures: Vec::new(),
             removed: false,
+            force: position == Position::Now,
+            question: None,
+            answer: None,
             speed: SpeedMeter::default(),
         });
         self.changed(st);
@@ -406,6 +468,7 @@ impl Queue {
                         .map(|(path, e)| FailureView { path: display_path(path), error: e.clone() })
                         .collect(),
                     failure_count: j.failures.len(),
+                    question: j.question.clone(),
                 }
             })
             .collect();
@@ -577,6 +640,71 @@ mod tests {
         assert_eq!(order, vec![a, c, b]);
         wait_for(&q, c, JobStatus::Running);
         assert_eq!(status(&q, b), Some(JobStatus::Queued));
+    }
+
+    #[test]
+    fn add_now_starts_even_with_busy_slot() {
+        let q = Queue::new(Fake { steps: 20, fail_on: None });
+        let a = q.add(spec("a"));
+        wait_for(&q, a, JobStatus::Running);
+        let b = q.add(spec("b"));
+        let c = q.add_at(spec("c"), Position::Now);
+        wait_for(&q, c, JobStatus::Running);
+        assert_eq!(status(&q, a), Some(JobStatus::Running));
+        assert_eq!(status(&q, b), Some(JobStatus::Queued));
+    }
+
+    /// Fake engine that asks about one conflict and reports the answer as a failure text.
+    struct Asker;
+    impl Executor for Asker {
+        fn run(&self, _spec: &JobSpec, control: &JobControl, _p: &LiveProgress) -> JobOutcome {
+            let q = ConflictQuestion {
+                src: "a".into(),
+                dest: "b".into(),
+                src_size: 1,
+                dest_size: 2,
+                src_modified: None,
+                dest_modified: None,
+            };
+            let first = control.resolve(&q);
+            let second = control.resolve(&q);
+            JobOutcome {
+                failures: vec![(PathBuf::from(first.as_str()), second.as_str().to_string())],
+                cancelled: control.is_cancelled(),
+            }
+        }
+    }
+
+    #[test]
+    fn ask_waits_for_answer_and_apply_to_all_sticks() {
+        let q = Queue::new(Asker);
+        let a = q.add(spec("a"));
+        for _ in 0..300 {
+            if q.snapshot().jobs[0].question.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(q.has_question());
+        assert!(q.answer(a, ConflictAnswer { choice: ConflictPolicy::Overwrite, apply_to_all: true }));
+        wait_for(&q, a, JobStatus::Failed);
+        let f = &q.snapshot().jobs[0].failures[0];
+        assert_eq!((f.path.as_str(), f.error.as_str()), ("overwrite", "overwrite"));
+        assert!(!q.has_question());
+    }
+
+    #[test]
+    fn cancel_while_asking_skips() {
+        let q = Queue::new(Asker);
+        let a = q.add(spec("a"));
+        for _ in 0..300 {
+            if q.has_question() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(q.cancel(a));
+        wait_for(&q, a, JobStatus::Cancelled);
     }
 
     #[test]
