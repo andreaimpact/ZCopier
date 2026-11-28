@@ -77,8 +77,9 @@ fn verb_of(cm: &IContextMenu, id: usize) -> String {
     String::from_utf16_lossy(&verb[..n])
 }
 
-fn temp_tree() -> (PathBuf, PathBuf, PathBuf) {
-    let base = std::env::temp_dir().join(format!("zcopier-shell-test-{}", std::process::id()));
+/// Each test gets its own tree: tests run in parallel and clean up after themselves.
+fn temp_tree(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("zcopier-shell-test-{name}-{}", std::process::id()));
     let dir = base.join("cartella");
     std::fs::create_dir_all(&dir).unwrap();
     let file = base.join("file.txt");
@@ -92,7 +93,7 @@ fn context_and_drag_drop_menus() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     let m = load();
-    let (base, dir, file) = temp_tree();
+    let (base, dir, file) = temp_tree("menus");
 
     // Right-click on a file: "Copia/Sposta con Zcopier..." plus the queue submenu.
     let ext = extension(m, CLSID_CONTEXT_MENU);
@@ -173,7 +174,7 @@ fn default_handler_takes_plain_drop() {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
-    let (base, dir, file) = temp_tree();
+    let (base, dir, file) = temp_tree("default");
     // A private copy of the DLL with a stand-in zcopier.exe beside it.
     let bin = base.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
