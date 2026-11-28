@@ -22,9 +22,17 @@ type GetClassObject = unsafe extern "system" fn(*const GUID, *const GUID, *mut *
 type NoArgs = unsafe extern "system" fn() -> HRESULT;
 
 fn dll_path() -> PathBuf {
-    // target/<profile>/deps/com-xxxx.exe -> target/<profile>/zcopier_shell.dll
+    if let Ok(p) = std::env::var("ZCOPIER_SHELL_DLL") {
+        return PathBuf::from(p);
+    }
+    // The test binary lives somewhere below target/<profile>/ (the exact
+    // layout depends on the cargo version); the DLL is in target/<profile>/.
     let exe = std::env::current_exe().unwrap();
-    exe.parent().unwrap().parent().unwrap().join("zcopier_shell.dll")
+    exe.ancestors()
+        .skip(1)
+        .map(|d| d.join("zcopier_shell.dll"))
+        .find(|p| p.exists())
+        .unwrap_or_else(|| panic!("zcopier_shell.dll non trovata sopra {}", exe.display()))
 }
 
 fn load() -> HMODULE {
