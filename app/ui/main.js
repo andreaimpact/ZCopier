@@ -96,9 +96,33 @@ function render() {
     summary = "Tutti i job sono conclusi";
   }
   $("#summary").textContent = summary;
-  $("#overall-fill").style.width = queue.overall == null ? "0" : `${(queue.overall * 100).toFixed(1)}%`;
+  renderQueuePanel(pending.length > 0);
   $("#btn-pause-all").textContent = queue.paused ? "Riprendi coda" : "Pausa coda";
   $("#btn-clear").disabled = !queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
+}
+
+function pct(done, total) {
+  return total > 0 ? Math.min(100, (done / total) * 100) : 0;
+}
+
+function fmtPct(p) {
+  return `${Math.floor(p)}%`;
+}
+
+/// The bar for the whole queue, with its own elapsed and remaining time.
+function renderQueuePanel(busy) {
+  const panel = $("#qpanel");
+  const q = queue;
+  panel.hidden = !busy && q.elapsedSecs == null;
+  if (panel.hidden) return;
+  panel.classList.toggle("paused", !!q.paused);
+  const p = busy ? (q.overall || 0) * 100 : 100;
+  $("#overall-fill").style.width = `${p.toFixed(1)}%`;
+  $("#q-pct").textContent = busy ? fmtPct(p) : "Completata";
+  $("#q-bytes").textContent = busy && q.totalBytes ? `${fmtBytes(q.bytesDone)} di ${fmtBytes(q.totalBytes)}${q.etaPartial ? " finora" : ""}` : "";
+  $("#q-speed").textContent = busy && q.bytesPerSec > 0 ? `${fmtBytes(q.bytesPerSec)}/s` : "";
+  $("#q-elapsed").textContent = q.elapsedSecs != null ? `${busy ? "trascorso" : "durata"} ${fmtTime(q.elapsedSecs)}` : "";
+  $("#q-eta").textContent = busy && q.etaSecs != null ? `${q.etaPartial ? "mancano almeno" : "mancano"} ${fmtTime(q.etaSecs)}` : "";
 }
 
 function createRow(id) {
@@ -177,14 +201,32 @@ function updateRow(el, job, index) {
   chip.textContent = job.question ? "Domanda in attesa" : s === "running" && job.phase === "scanning" ? "Analisi…" : s === "running" && job.phase === "cleaning" ? "Pulizia origine…" : STATUS_LABEL[s];
   el.querySelector(".dest").textContent = job.dest;
 
-  const pct = job.totalBytes > 0 ? (job.bytesDone / job.totalBytes) * 100 : s === "done" ? 100 : 0;
-  el.querySelector(".fill").style.width = `${Math.min(100, pct).toFixed(1)}%`;
+  const jobPct = s === "done" ? 100 : pct(job.bytesDone, job.totalBytes);
+  el.querySelector(".job-fill").style.width = `${jobPct.toFixed(1)}%`;
+  const measured = job.totalBytes > 0 || s === "done";
+  el.querySelector(".job-pct").textContent = measured ? fmtPct(jobPct) : "";
+  // The file bar only means something while bytes are moving.
+  const live = (s === "running" || s === "paused") && job.phase === "copying" && job.current;
+  el.querySelector(".file-row").hidden = !live;
+  const filePct = pct(job.currentBytes, job.currentSize);
+  el.querySelector(".file-fill").style.width = `${filePct.toFixed(1)}%`;
+  el.querySelector(".file-pct").textContent = live ? fmtPct(filePct) : "";
+  el.querySelector(".file-row").title = live ? `${job.current}\n${fmtBytes(job.currentBytes)} di ${fmtBytes(job.currentSize)}` : "";
 
   const started = job.totalFiles > 0 || job.filesDone > 0;
   el.querySelector(".files").textContent = started ? `${job.filesDone} di ${job.totalFiles} file` + (job.filesSkipped ? ` (${job.filesSkipped} saltati)` : "") : "";
   el.querySelector(".bytes").textContent = job.totalBytes ? `${fmtBytes(job.bytesDone)} di ${fmtBytes(job.totalBytes)}` : "";
   el.querySelector(".speed").textContent = s === "running" && job.bytesPerSec > 0 ? `${fmtBytes(job.bytesPerSec)}/s` : "";
   el.querySelector(".eta").textContent = s === "running" && job.etaSecs != null ? `mancano ${fmtTime(job.etaSecs)}` : "";
+  el.querySelector(".elapsed").textContent = job.elapsedSecs != null ? `${finished ? "durata" : "trascorso"} ${fmtTime(job.elapsedSecs)}` : "";
+  // Compact mode: one short line instead of route, stats and current file.
+  const bits = [];
+  if (s === "running" && job.bytesPerSec > 0) bits.push(`${fmtBytes(job.bytesPerSec)}/s`);
+  if (job.elapsedSecs != null) bits.push(`${finished ? "durata" : "trascorso"} ${fmtTime(job.elapsedSecs)}`);
+  if (s === "running" && job.etaSecs != null) bits.push(`mancano ${fmtTime(job.etaSecs)}`);
+  if (job.failureCount) bits.push(`${job.failureCount} errori`);
+  bits.push(`→ ${job.dest}`);
+  el.querySelector(".cline").textContent = bits.join(" · ");
   el.querySelector(".current").textContent = job.status === "running" || job.status === "paused" ? job.current : "";
 
   const fails = el.querySelector(".failures");
@@ -326,8 +368,35 @@ function renderSources() {
   }));
 }
 
+let extraDests = [];
+
+function renderExtraDests() {
+  const ul = $("#new-extra-dests");
+  ul.hidden = extraDests.length === 0;
+  ul.replaceChildren(...extraDests.map((d, i) => {
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = d;
+    const x = document.createElement("button");
+    x.type = "button";
+    x.className = "icon";
+    x.textContent = "✕";
+    x.title = "Togli questa destinazione";
+    x.onclick = () => { extraDests.splice(i, 1); renderExtraDests(); };
+    li.append(span, x);
+    return li;
+  }));
+}
+
+$("#new-add-dest").onclick = async () => {
+  for (const d of await invoke("pick_folders")) if (!extraDests.includes(d)) extraDests.push(d);
+  renderExtraDests();
+};
+
 async function openNewJob(sources = []) {
   newSources = [...sources];
+  extraDests = [];
+  renderExtraDests();
   const settings = await invoke("get_settings");
   fillConflictSelect($("#new-conflict"), settings.defaultConflict);
   $("#new-error").hidden = true;
@@ -356,7 +425,7 @@ $("#form-new").onsubmit = async (e) => {
     await invoke("add_job", {
       kind: document.querySelector('input[name="kind"]:checked').value,
       sources: newSources,
-      dest: $("#new-dest").value.trim(),
+      dests: [$("#new-dest").value.trim(), ...extraDests],
       conflict: $("#new-conflict").value,
       position: $("#new-position").value,
     });
@@ -370,6 +439,15 @@ $("#form-new").onsubmit = async (e) => {
 };
 
 // ------------------------------------------------------------ toolbar & settings
+
+function setCompact(on) {
+  document.body.classList.toggle("compact", on);
+  $("#btn-compact").setAttribute("aria-pressed", String(on));
+  $("#btn-compact").textContent = on ? "Estesa" : "Compatta";
+  try { localStorage.setItem("zcopier.compact", on ? "1" : "0"); } catch { /* no storage */ }
+}
+$("#btn-compact").onclick = () => setCompact(!document.body.classList.contains("compact"));
+try { setCompact(localStorage.getItem("zcopier.compact") === "1"); } catch { setCompact(false); }
 
 $("#btn-pause-all").onclick = () => invoke("queue_action", { action: queue.paused ? "resume-all" : "pause-all" }).then(refresh);
 $("#btn-clear").onclick = () => invoke("queue_action", { action: "clear-finished" }).then(refresh);
@@ -477,11 +555,11 @@ refresh();
 function fakeInvoke(cmd) {
   if (cmd === "get_queue") {
     return Promise.resolve({
-      version: 1, paused: false, maxParallel: 1, overall: 0.42,
+      version: 1, paused: false, maxParallel: 1, overall: 0.42, totalBytes: 7.3e9, bytesDone: 3.1e9, bytesPerSec: 412e6, etaSecs: 11, etaPartial: true, elapsedSecs: 83,
       jobs: [
-        { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
+        { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", currentBytes: 31e6, currentSize: 48e6, elapsedSecs: 83, bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
         { id: 2, kind: "move", sources: ["D:\\Download\\iso"], dest: "F:\\Archivio", conflict: "ask", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
-        { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
+        { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", elapsedSecs: 4, bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
       ],
     });
   }

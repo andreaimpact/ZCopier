@@ -19,8 +19,12 @@ copia in parallelo con concorrenza regolata in automatico sul tipo di disco
   (rinomina in `nome (2).ext`), saltare, sovrascrivere sempre o solo se l'origine è più recente.
 - **Spostamenti istantanei** sullo stesso volume (rinomina l'intera cartella quando possibile).
   Tra volumi diversi copia, verifica la dimensione e solo dopo cancella l'origine.
-- **Avanzamento**: file, byte, velocità, tempo stimato, file corrente, errori per file,
-  barra di avanzamento anche sul pulsante della barra delle applicazioni.
+- **Avanzamento**: per ogni job due barre (job e file corrente), file, byte, velocità,
+  tempo trascorso e rimanente, errori per file. In alto una barra per **tutta la coda**
+  con tempo trascorso e rimanente complessivi; la stessa barra sul pulsante della barra delle applicazioni.
+- **Modalità compatta**: pulsante **Compatta** per vedere ogni job su una riga con le due barre e i tasti.
+- **Più destinazioni**: nel nuovo job (e in "Copia con Zcopier…" da Esplora risorse) puoi scegliere
+  più cartelle: Zcopier crea un job per destinazione e li esegue in parallelo.
 - **Mini grafico della velocità**: mentre copia, passando il mouse sul pulsante di Zcopier
   nella barra delle applicazioni l'anteprima mostra il grafico velocità/avanzamento con
   percentuale, velocità e tempo rimanente.

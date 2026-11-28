@@ -19,10 +19,23 @@
       <button id="btn-new" class="primary" title="Aggiungi un nuovo job alla coda">+ Nuovo job</button>
       <button id="btn-pause-all" title="Mette in pausa tutta la coda">Pausa coda</button>
       <button id="btn-clear" title="Toglie dalla lista i job conclusi">Pulisci conclusi</button>
+      <button id="btn-compact" title="Mostra i job su una riga con le due barre" aria-pressed="false">Compatta</button>
       <button id="btn-settings" class="icon" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
     </div>
   </header>
-  <div class="overall" id="overall"><div class="overall-fill" id="overall-fill"></div></div>
+  <section class="qpanel" id="qpanel" hidden aria-label="Avanzamento di tutta la coda">
+    <div class="qhead">
+      <span class="qtitle">Tutta la coda</span>
+      <span class="qpct" id="q-pct"></span>
+    </div>
+    <div class="progress qbar"><div class="fill" id="overall-fill"></div></div>
+    <div class="stats qstats">
+      <span id="q-bytes"></span>
+      <span id="q-speed"></span>
+      <span id="q-elapsed"></span>
+      <span id="q-eta"></span>
+    </div>
+  </section>
 
   <main>
     <ol id="jobs" class="jobs" aria-label="Coda dei trasferimenti"></ol>
@@ -55,6 +68,11 @@
       <div class="row">
         <input id="new-dest" type="text" placeholder="Cartella di destinazione" spellcheck="false">
         <button type="button" id="new-pick-dest">Scegli…</button>
+      </div>
+      <ul id="new-extra-dests" class="sources"></ul>
+      <div class="row">
+        <button type="button" id="new-add-dest" title="Copia gli stessi file anche in altre cartelle">+ Altra destinazione…</button>
+        <span class="muted small-inline">Un job per destinazione, eseguiti in parallelo</span>
       </div>
       <label class="field-label" for="new-conflict">Se un file esiste già</label>
       <select id="new-conflict"></select>
@@ -149,11 +167,24 @@
           <span class="arrow">→</span>
           <a href="#" class="dest" title="Apri la cartella di destinazione"></a>
         </div>
-        <div class="progress"><div class="fill"></div></div>
+        <div class="bars">
+          <div class="bar-row job-row">
+            <span class="bar-label">Job</span>
+            <div class="progress"><div class="fill job-fill"></div></div>
+            <span class="bar-pct job-pct"></span>
+          </div>
+          <div class="bar-row file-row">
+            <span class="bar-label">File</span>
+            <div class="progress thin"><div class="fill file-fill"></div></div>
+            <span class="bar-pct file-pct"></span>
+          </div>
+        </div>
+        <div class="cline muted"></div>
         <div class="stats">
           <span class="files"></span>
           <span class="bytes"></span>
           <span class="speed"></span>
+          <span class="elapsed"></span>
           <span class="eta"></span>
         </div>
         <div class="current muted"></div>

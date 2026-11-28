@@ -110,8 +110,13 @@ input[type=text] { flex: 1; min-width: 0; }
 .logo::after { left: 12px; top: 10px; width: 12px; height: 15px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
-.overall { height: 3px; background: transparent; }
-.overall-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.25s; }
+/* whole-queue progress */
+.qpanel { padding: 8px 16px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.qhead { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; }
+.qpct { font-variant-numeric: tabular-nums; }
+.qbar { height: 8px; margin: 5px 0 4px; }
+.qstats { color: var(--muted); }
+.qpanel.paused .fill { background: var(--warn); }
 
 /* ------------------------------------------------------------ list */
 main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
@@ -159,14 +164,22 @@ main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
 .dest { color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dest:hover { color: var(--accent); }
 
-.progress { height: 6px; background: var(--track); border-radius: 99px; margin: 8px 0 6px; overflow: hidden; }
+.progress { height: 6px; background: var(--track); border-radius: 99px; overflow: hidden; flex: 1; }
+.progress.thin { height: 4px; }
+.bars { margin: 8px 0 6px; display: flex; flex-direction: column; gap: 4px; }
+.bar-row { display: flex; align-items: center; gap: 8px; }
+.bar-row[hidden] { display: none; }
+.bar-label { width: 26px; font-size: 11px; color: var(--muted); flex: none; }
+.bar-pct { width: 44px; text-align: right; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.cline { display: none; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width 0.25s; }
 .job.paused .fill, .job.held .fill { background: var(--warn); }
 .job.failed .fill, .job.cancelled .fill { background: var(--danger); }
 .job.done .fill { background: var(--ok); }
-.job.scanning .fill { width: 30% !important; animation: scan 1.2s ease-in-out infinite alternate; }
+.job.scanning .job-fill { width: 30% !important; animation: scan 1.2s ease-in-out infinite alternate; }
 @keyframes scan { from { margin-left: 0; } to { margin-left: 70%; } }
-@media (prefers-reduced-motion: reduce) { .job.scanning .fill { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .job.scanning .job-fill { animation: none; } }
+.file-fill { transition: none; opacity: 0.75; }
 
 .stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .stats span:empty { display: none; }
@@ -243,3 +256,23 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .ask-compare th, .ask-compare td { text-align: left; padding: 4px 8px 4px 0; }
 .ask-compare th { color: var(--muted); font-weight: 500; }
 .chip.asking { background: var(--accent); color: #fff; }
+
+/* ------------------------------------------------------------ compact mode */
+.small-inline { font-size: 12px; }
+body.compact .jobs { gap: 4px; }
+body.compact .job { padding: 6px 10px 6px 4px; gap: 8px; align-items: center; }
+body.compact .job .route,
+body.compact .job .stats,
+body.compact .job .current,
+body.compact .job .failures,
+body.compact .controls select { display: none; }
+body.compact .bars { margin: 4px 0 2px; gap: 3px; }
+body.compact .bar-label { width: 22px; font-size: 10.5px; }
+body.compact .cline { display: block; }
+body.compact .title { font-size: 13px; }
+body.compact .controls { flex-direction: row; align-items: center; }
+body.compact .btns { flex-wrap: nowrap; }
+body.compact .btns button { padding: 2px 8px; font-size: 12px; }
+#btn-compact[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+#new-extra-dests { margin-top: 6px; }
+#new-extra-dests[hidden] { display: none; }

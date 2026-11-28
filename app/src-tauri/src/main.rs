@@ -121,7 +121,7 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
                 let app = app.clone();
                 thread::spawn(move || {
                     let title = match req.kind {
-                        JobKind::Copy => "Copia in... (Zcopier)",
+                        JobKind::Copy => "Copia in... (Zcopier, puoi scegliere più cartelle)",
                         JobKind::Move => "Sposta in... (Zcopier)",
                     };
                     let mut dialog = app.dialog().file().set_title(title);
@@ -130,9 +130,18 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
                             dialog = dialog.set_parent(&w);
                         }
                     }
-                    if let Some(dest) = dialog.blocking_pick_folder().and_then(|p| p.into_path().ok()) {
+                    // A copy can go to several folders at once: one parallel job each.
+                    let dests: Vec<PathBuf> = match req.kind {
+                        JobKind::Copy => dialog.blocking_pick_folders().unwrap_or_default(),
+                        JobKind::Move => dialog.blocking_pick_folder().into_iter().collect(),
+                    }
+                    .into_iter()
+                    .filter_map(|p| p.into_path().ok())
+                    .collect();
+                    if !dests.is_empty() {
                         let state = app.state::<AppState>();
-                        add_spec(&state, req.into_spec(dest, default_conflict), position);
+                        let spec = req.into_spec(PathBuf::new(), default_conflict);
+                        state.queue.add_to_each(spec, &dests, position);
                     }
                 });
             }
@@ -170,24 +179,34 @@ fn add_job(
     state: tauri::State<AppState>,
     kind: JobKind,
     sources: Vec<String>,
-    dest: String,
+    dests: Vec<String>,
     conflict: Option<ConflictPolicy>,
     position: Option<Position>,
-) -> CmdResult<u64> {
+) -> CmdResult<Vec<u64>> {
     if sources.is_empty() {
         return Err("Scegli almeno un file o una cartella da copiare.".into());
     }
-    if dest.trim().is_empty() {
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for d in dests.iter().map(|d| d.trim()).filter(|d| !d.is_empty()) {
+        let p = PathBuf::from(d);
+        if !targets.contains(&p) {
+            targets.push(p);
+        }
+    }
+    if targets.is_empty() {
         return Err("Scegli la cartella di destinazione.".into());
+    }
+    if kind == JobKind::Move && targets.len() > 1 {
+        return Err("Uno spostamento va in una sola destinazione. Per più destinazioni usa Copia.".into());
     }
     let spec = JobSpec {
         kind,
         sources: sources.into_iter().map(PathBuf::from).collect(),
-        dest: PathBuf::from(dest),
+        dest: PathBuf::new(),
         conflict: conflict.unwrap_or(state.settings().default_conflict),
         clear_clipboard: false,
     };
-    Ok(state.queue.add_at(spec, position.unwrap_or_default()))
+    Ok(state.queue.add_to_each(spec, &targets, position.unwrap_or_default()))
 }
 
 #[tauri::command]
