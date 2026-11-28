@@ -97,6 +97,7 @@ function render() {
   }
   $("#summary").textContent = summary;
   renderQueuePanel(pending.length > 0);
+  if (document.body.classList.contains("compact")) renderMini();
   $("#btn-pause-all").textContent = queue.paused ? "Riprendi coda" : "Pausa coda";
   $("#btn-clear").disabled = !queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
 }
@@ -123,6 +124,153 @@ function renderQueuePanel(busy) {
   $("#q-speed").textContent = busy && q.bytesPerSec > 0 ? `${fmtBytes(q.bytesPerSec)}/s` : "";
   $("#q-elapsed").textContent = q.elapsedSecs != null ? `${busy ? "trascorso" : "durata"} ${fmtTime(q.elapsedSecs)}` : "";
   $("#q-eta").textContent = busy && q.etaSecs != null ? `${q.etaPartial ? "mancano almeno" : "mancano"} ${fmtTime(q.etaSecs)}` : "";
+}
+
+// ------------------------------------------------------------ icons
+
+const ICONS = {
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  play: '<path d="M5 3.2v9.6L12.5 8z" fill="currentColor" stroke="none"/>',
+  stop: '<rect x="4" y="4" width="8" height="8" rx="1.2"/>',
+  remove: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  up: '<path d="M4 10l4-4 4 4"/>',
+  down: '<path d="M4 6l4 4 4-4"/>',
+  retry: '<path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 2.8v2.6H9.9"/>',
+  expand: '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"/>',
+  gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/>',
+};
+
+function icon(name) {
+  return `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+}
+
+function setIcon(btn, name, title) {
+  if (btn.dataset.icon !== name || !btn.firstChild) {
+    btn.dataset.icon = name;
+    btn.innerHTML = icon(name);
+  }
+  if (title) {
+    btn.title = title;
+    btn.setAttribute("aria-label", title);
+  }
+}
+
+document.querySelectorAll(".ib[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
+
+// ------------------------------------------------------------ compact view
+
+const UNFINISHED = ["running", "paused", "queued", "held"];
+
+function miniButton(name, title, onclick, cls = "") {
+  const b = document.createElement("button");
+  b.className = `ib ${cls}`;
+  setIcon(b, name, title);
+  b.onclick = onclick;
+  return b;
+}
+
+function renderMini() {
+  const q = queue;
+  const pending = q.jobs.filter((j) => UNFINISHED.includes(j.status));
+  const current = q.jobs.find((j) => j.status === "running") || q.jobs.find((j) => j.status === "paused");
+  const running = q.jobs.filter((j) => j.status === "running").length;
+
+  $("#mini-sum").textContent = pending.length
+    ? `${pending.length} job da completare${running > 1 ? ` · ${running} in parallelo` : ""}${q.bytesPerSec > 0 ? ` · ${fmtBytes(q.bytesPerSec)}/s` : ""}`
+    : q.jobs.length ? "Tutti i job sono conclusi" : "Coda vuota";
+  setIcon($("#mini-pause-all"), q.paused ? "play" : "pause", q.paused ? "Riprendi coda" : "Pausa coda");
+
+  // Whole queue.
+  const busy = pending.length > 0;
+  const total = busy ? (q.overall || 0) * 100 : q.elapsedSecs != null ? 100 : 0;
+  $("#mini-total").classList.toggle("paused", !!q.paused);
+  $("#mini-total-fill").style.width = `${total.toFixed(1)}%`;
+  $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? "Completata" : "";
+  const tm = [];
+  if (busy && q.totalBytes) tm.push(`${fmtBytes(q.bytesDone)} di ${fmtBytes(q.totalBytes)}`);
+  if (q.elapsedSecs != null) tm.push(`${busy ? "trascorso" : "durata"} ${fmtTime(q.elapsedSecs)}`);
+  if (busy && q.etaSecs != null) tm.push(`${q.etaPartial ? "mancano almeno" : "mancano"} ${fmtTime(q.etaSecs)}`);
+  $("#mini-total-meta").textContent = tm.join(" · ") || "Trascina qui file o cartelle, oppure usa +";
+
+  // Job in progress.
+  $("#mini-job").hidden = !current;
+  if (current) {
+    const j = current;
+    $("#mini-job").classList.toggle("paused", j.status === "paused");
+    $("#mini-job-title").textContent = `${j.kind === "move" ? "Sposta" : "Copia"} ${jobTitle(j)}`;
+    $("#mini-job-title").title = `${j.sources.join("\n")}\n→ ${j.dest}`;
+    const p = pct(j.bytesDone, j.totalBytes);
+    const scanning = j.phase === "scanning";
+    $("#mini-job-fill").style.width = scanning ? "0" : `${p.toFixed(1)}%`;
+    $("#mini-job-pct").textContent = j.totalBytes ? fmtPct(p) : scanning ? "Analisi…" : "";
+    const jm = [];
+    if (j.question) jm.push("Domanda in attesa");
+    if (j.status === "running" && j.bytesPerSec > 0) jm.push(`${fmtBytes(j.bytesPerSec)}/s`);
+    if (j.elapsedSecs != null) jm.push(`trascorso ${fmtTime(j.elapsedSecs)}`);
+    if (j.status === "running" && j.etaSecs != null) jm.push(`mancano ${fmtTime(j.etaSecs)}`);
+    jm.push(`→ ${j.dest}`);
+    $("#mini-job-meta").textContent = jm.join(" · ");
+    const pb = $("#mini-job-pause");
+    setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? "Riprendi" : "Pausa");
+    pb.onclick = () => invoke("job_action", { id: j.id, action: j.status === "paused" ? "resume" : "pause" }).then(refresh);
+    $("#mini-job-cancel").onclick = () => invoke("job_action", { id: j.id, action: "cancel" }).then(refresh);
+  }
+
+  // The rest of the queue, collapsed by default.
+  const rest = pending.filter((j) => j !== current);
+  const doneCount = q.jobs.length - pending.length;
+  $("#mini-queue").hidden = rest.length === 0 && doneCount === 0;
+  $("#mini-queue-sum").textContent = `Coda: ${rest.length} ${rest.length === 1 ? "job rimanente" : "job rimanenti"}${doneCount ? ` · ${doneCount} conclusi` : ""}`;
+  const key = JSON.stringify(rest.map((j) => [j.id, j.status, j.question ? 1 : 0]));
+  const list = $("#mini-list");
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.replaceChildren(...rest.map((j, i) => {
+      const li = document.createElement("li");
+      const k = document.createElement("span");
+      k.className = "k";
+      k.textContent = j.kind === "move" ? "Sposta" : "Copia";
+      const t = document.createElement("span");
+      t.className = "t";
+      t.textContent = `${jobTitle(j)} → ${j.dest}`;
+      t.title = `${j.sources.join("\n")}\n→ ${j.dest}`;
+      const st = document.createElement("span");
+      st.className = "st";
+      st.textContent = j.question ? "Domanda" : STATUS_LABEL[j.status];
+      const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
+      const up = miniButton("up", "Sposta su", () => moveBy(j.id, -1));
+      up.disabled = i === 0;
+      const down = miniButton("down", "Sposta giù", () => moveBy(j.id, 1));
+      down.disabled = i === rest.length - 1;
+      const hold = j.status === "queued" || j.status === "running"
+        ? miniButton("pause", j.status === "queued" ? "Trattieni (non avviare)" : "Pausa", act("pause"))
+        : miniButton("play", "Riprendi", act("resume"));
+      const rm = miniButton("remove", "Annulla e togli dalla lista", act("remove"), "danger");
+      li.append(k, t, st, up, down, hold, rm);
+      return li;
+    }));
+  }
+  fitWindow();
+}
+
+let fittedHeight = 0;
+/// Sizes the window to the compact view (or back to normal).
+async function fitWindow() {
+  if (!tauri) return;
+  const compact = document.body.classList.contains("compact");
+  if (!compact) {
+    if (fittedHeight) {
+      fittedHeight = 0;
+      await invoke("set_compact_window", { height: null }).catch(() => {});
+    }
+    return;
+  }
+  let h = Math.ceil($("#mini").scrollHeight);
+  if ($("#dlg-ask").open) h = Math.max(h, 440); // room for the conflict question
+  if (Math.abs(h - fittedHeight) < 2) return;
+  fittedHeight = h;
+  await invoke("set_compact_window", { height: h }).catch(() => {});
 }
 
 function createRow(id) {
@@ -219,14 +367,6 @@ function updateRow(el, job, index) {
   el.querySelector(".speed").textContent = s === "running" && job.bytesPerSec > 0 ? `${fmtBytes(job.bytesPerSec)}/s` : "";
   el.querySelector(".eta").textContent = s === "running" && job.etaSecs != null ? `mancano ${fmtTime(job.etaSecs)}` : "";
   el.querySelector(".elapsed").textContent = job.elapsedSecs != null ? `${finished ? "durata" : "trascorso"} ${fmtTime(job.elapsedSecs)}` : "";
-  // Compact mode: one short line instead of route, stats and current file.
-  const bits = [];
-  if (s === "running" && job.bytesPerSec > 0) bits.push(`${fmtBytes(job.bytesPerSec)}/s`);
-  if (job.elapsedSecs != null) bits.push(`${finished ? "durata" : "trascorso"} ${fmtTime(job.elapsedSecs)}`);
-  if (s === "running" && job.etaSecs != null) bits.push(`mancano ${fmtTime(job.etaSecs)}`);
-  if (job.failureCount) bits.push(`${job.failureCount} errori`);
-  bits.push(`→ ${job.dest}`);
-  el.querySelector(".cline").textContent = bits.join(" · ");
   el.querySelector(".current").textContent = job.status === "running" || job.status === "paused" ? job.current : "";
 
   const fails = el.querySelector(".failures");
@@ -309,6 +449,7 @@ function showQuestion() {
   if (!dlg.open) {
     $("#ask-all").checked = false;
     dlg.showModal();
+    fitWindow();
   }
 }
 
@@ -319,6 +460,7 @@ $("#dlg-ask").addEventListener("close", async () => {
   const choice = dlg.returnValue;
   const id = askingId;
   askingId = null;
+  fitWindow();
   if (id == null || choice === "gone" || !choice) return;
   try {
     if (choice === "cancel-job") await invoke("job_action", { id, action: "cancel" });
@@ -440,14 +582,23 @@ $("#form-new").onsubmit = async (e) => {
 
 // ------------------------------------------------------------ toolbar & settings
 
-function setCompact(on) {
+let settingsCache = {};
+
+async function setCompact(on, save = true) {
   document.body.classList.toggle("compact", on);
-  $("#btn-compact").setAttribute("aria-pressed", String(on));
-  $("#btn-compact").textContent = on ? "Estesa" : "Compatta";
-  try { localStorage.setItem("zcopier.compact", on ? "1" : "0"); } catch { /* no storage */ }
+  if (on) renderMini();
+  await fitWindow();
+  if (save) {
+    settingsCache.compact = on;
+    saveSettings();
+  }
 }
-$("#btn-compact").onclick = () => setCompact(!document.body.classList.contains("compact"));
-try { setCompact(localStorage.getItem("zcopier.compact") === "1"); } catch { setCompact(false); }
+$("#btn-compact").onclick = () => setCompact(true);
+$("#mini-expand").onclick = () => setCompact(false);
+$("#mini-new").onclick = () => { setCompact(false); openNewJob(); };
+$("#mini-settings").onclick = async () => { await setCompact(false); $("#btn-settings").click(); };
+$("#mini-pause-all").onclick = () => $("#btn-pause-all").click();
+$("#mini-queue").addEventListener("toggle", fitWindow);
 
 $("#btn-pause-all").onclick = () => invoke("queue_action", { action: queue.paused ? "resume-all" : "pause-all" }).then(refresh);
 $("#btn-clear").onclick = () => invoke("queue_action", { action: "clear-finished" }).then(refresh);
@@ -471,21 +622,26 @@ $("#btn-settings").onclick = async () => {
   fillConflictSelect($("#set-conflict"), s.defaultConflict);
   $("#set-parallel").value = String(s.maxParallel);
   $("#set-tray").checked = s.closeToTray;
+  $("#set-by-disk").checked = !!s.parallelByDisk;
+  settingsCache = s;
   $("#set-autostart").checked = await invoke("get_autostart");
   $("#set-default").checked = await invoke("get_default_handler");
   $("#dlg-settings").showModal();
   showShellStatus();
 };
 
-async function saveSettings() {
-  try {
-    await invoke("set_settings", {
-      settings: {
-        defaultConflict: $("#set-conflict").value,
-        maxParallel: Number($("#set-parallel").value),
-        closeToTray: $("#set-tray").checked,
-      },
+async function saveSettings(e) {
+  // Fields from the dialog only when it is the dialog that changed.
+  if (e && e.target) {
+    Object.assign(settingsCache, {
+      defaultConflict: $("#set-conflict").value,
+      maxParallel: Number($("#set-parallel").value),
+      closeToTray: $("#set-tray").checked,
+      parallelByDisk: $("#set-by-disk").checked,
     });
+  }
+  try {
+    await invoke("set_settings", { settings: settingsCache });
   } catch (err) {
     toast(String(err));
   }
@@ -493,6 +649,7 @@ async function saveSettings() {
 $("#set-conflict").onchange = saveSettings;
 $("#set-parallel").onchange = saveSettings;
 $("#set-tray").onchange = saveSettings;
+$("#set-by-disk").onchange = saveSettings;
 $("#set-autostart").onchange = async () => {
   const box = $("#set-autostart");
   try {
@@ -549,6 +706,10 @@ if (tauri) {
 }
 
 refresh();
+invoke("get_settings").then((s) => {
+  settingsCache = s;
+  if (s.compact) setCompact(true, false);
+});
 
 // ------------------------------------------------------------ browser preview
 
@@ -564,7 +725,7 @@ function fakeInvoke(cmd) {
     });
   }
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "shell_status") return Promise.resolve({ dllFound: true, installed: false, dllPath: "" });
   if (cmd.startsWith("pick_")) return Promise.resolve(cmd === "pick_folder" ? null : []);

@@ -27,11 +27,15 @@ struct Settings {
     max_parallel: usize,
     /// Closing the window hides it in the notification area instead of quitting.
     close_to_tray: bool,
+    /// Jobs on disks no running job uses start right away, in parallel.
+    parallel_by_disk: bool,
+    /// The small window: whole-queue bar, current job, collapsible queue.
+    compact: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false }
     }
 }
 
@@ -41,6 +45,8 @@ struct AppState {
     queue: Queue,
     settings: Mutex<Settings>,
     settings_path: Option<PathBuf>,
+    /// Window size before switching to the compact view, to restore it.
+    normal_size: Mutex<Option<tauri::LogicalSize<f64>>>,
 }
 
 impl AppState {
@@ -263,9 +269,37 @@ fn get_settings(state: tauri::State<AppState>) -> Settings {
     state.settings()
 }
 
+/// Shrinks the window for the compact view (`height` = what the page needs)
+/// or, with no height, puts back the size it had before.
+#[tauri::command]
+fn set_compact_window(window: tauri::WebviewWindow, state: tauri::State<AppState>, height: Option<f64>) -> CmdResult<()> {
+    use tauri::{LogicalSize, Size};
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let current = window.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
+    let mut saved = state.normal_size.lock().map_err(|e| e.to_string())?;
+    match height {
+        Some(h) => {
+            let width = if saved.is_some() { current.width } else { 440.0 };
+            if saved.is_none() {
+                *saved = Some(current);
+            }
+            window.set_min_size(Some(Size::Logical(LogicalSize::new(340.0, 100.0)))).map_err(|e| e.to_string())?;
+            window.set_size(Size::Logical(LogicalSize::new(width, h.clamp(100.0, 900.0)))).map_err(|e| e.to_string())?;
+        }
+        None => {
+            window.set_min_size(Some(Size::Logical(LogicalSize::new(520.0, 320.0)))).map_err(|e| e.to_string())?;
+            if let Some(size) = saved.take() {
+                window.set_size(Size::Logical(size)).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn set_settings(state: tauri::State<AppState>, settings: Settings) -> CmdResult<()> {
     state.queue.set_max_parallel(settings.max_parallel);
+    state.queue.set_parallel_by_disk(settings.parallel_by_disk);
     if let Ok(mut s) = state.settings.lock() {
         *s = settings.clone();
     }
@@ -440,7 +474,8 @@ fn main() {
                 .unwrap_or_default();
             let queue = Queue::new(make_executor());
             queue.set_max_parallel(settings.max_parallel);
-            app.manage(AppState { queue: queue.clone(), settings: Mutex::new(settings), settings_path });
+            queue.set_parallel_by_disk(settings.parallel_by_disk);
+            app.manage(AppState { queue: queue.clone(), settings: Mutex::new(settings), settings_path, normal_size: Mutex::new(None) });
 
             // Notification-area icon: click to open, menu to pause or quit.
             let open_i = MenuItem::with_id(app, "open", "Apri Zcopier", true, None::<&str>)?;
@@ -622,6 +657,7 @@ fn main() {
             get_autostart,
             set_autostart,
             answer_conflict,
+            set_compact_window,
             get_default_handler,
             set_default_handler,
             quit,
