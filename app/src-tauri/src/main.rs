@@ -1,0 +1,667 @@
+// No console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod chart;
+mod shell;
+#[cfg(windows)]
+mod thumb;
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+use zcopier_core::jobfile::{parse_args, JobRequest};
+use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobKind, JobSpec, JobStatus, Position, QueueView};
+use zcopier_core::queue::{Executor, Queue};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Settings {
+    default_conflict: ConflictPolicy,
+    max_parallel: usize,
+    /// Closing the window hides it in the notification area instead of quitting.
+    close_to_tray: bool,
+    /// Jobs on disks no running job uses start right away, in parallel.
+    parallel_by_disk: bool,
+    /// The small window: whole-queue bar, current job, collapsible queue.
+    compact: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false }
+    }
+}
+
+const TRAY_ID: &str = "zcopier-tray";
+
+struct AppState {
+    queue: Queue,
+    settings: Mutex<Settings>,
+    settings_path: Option<PathBuf>,
+    /// Window size before switching to the compact view, to restore it.
+    normal_size: Mutex<Option<tauri::LogicalSize<f64>>>,
+}
+
+impl AppState {
+    fn settings(&self) -> Settings {
+        self.settings.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+#[cfg(windows)]
+fn make_executor() -> impl Executor {
+    zcopier_core::engine::WindowsEngine
+}
+
+/// Non-Windows builds exist only so the UI can be developed anywhere.
+#[cfg(not(windows))]
+fn make_executor() -> impl Executor {
+    struct Unsupported;
+    impl Executor for Unsupported {
+        fn run(
+            &self,
+            spec: &JobSpec,
+            _c: &zcopier_core::model::JobControl,
+            _p: &zcopier_core::model::LiveProgress,
+        ) -> zcopier_core::model::JobOutcome {
+            zcopier_core::model::JobOutcome {
+                failures: vec![(spec.dest.clone(), "il motore di copia funziona solo su Windows".into())],
+                cancelled: false,
+            }
+        }
+    }
+    Unsupported
+}
+
+// ---------------------------------------------------------------- incoming jobs
+
+fn bring_to_front(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn window_visible(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false)
+}
+
+/// Quits, asking first if something is still running or waiting.
+fn request_quit(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    if state.queue.has_pending_work() {
+        bring_to_front(app);
+        let _ = app.emit("confirm-close", ());
+    } else {
+        state.queue.shutdown();
+        app.exit(0);
+    }
+}
+
+fn add_spec(state: &AppState, spec: JobSpec, position: Position) {
+    state.queue.add_at(spec, position);
+}
+
+fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
+    let state = app.state::<AppState>();
+    let default_conflict = state.settings().default_conflict;
+    // Sitting in the tray: queue silently and stay there.
+    let quiet = !window_visible(app) && state.settings().close_to_tray;
+    let had_requests = !requests.is_empty();
+    for req in requests {
+        let position = req.position;
+        match req.dest.clone() {
+            Some(dest) => {
+                add_spec(&state, req.into_spec(dest, default_conflict), position);
+            }
+            None => {
+                // "Copy to..." from Explorer: ask where, off the main thread.
+                let app = app.clone();
+                thread::spawn(move || {
+                    let title = match req.kind {
+                        JobKind::Copy => "Copia in... (Zcopier, puoi scegliere più cartelle)",
+                        JobKind::Move => "Sposta in... (Zcopier)",
+                    };
+                    let mut dialog = app.dialog().file().set_title(title);
+                    if window_visible(&app) {
+                        if let Some(w) = app.get_webview_window("main") {
+                            dialog = dialog.set_parent(&w);
+                        }
+                    }
+                    // A copy can go to several folders at once: one parallel job each.
+                    let dests: Vec<PathBuf> = match req.kind {
+                        JobKind::Copy => dialog.blocking_pick_folders().unwrap_or_default(),
+                        JobKind::Move => dialog.blocking_pick_folder().into_iter().collect(),
+                    }
+                    .into_iter()
+                    .filter_map(|p| p.into_path().ok())
+                    .collect();
+                    if !dests.is_empty() {
+                        let state = app.state::<AppState>();
+                        let spec = req.into_spec(PathBuf::new(), default_conflict);
+                        state.queue.add_to_each(spec, &dests, position);
+                    }
+                });
+            }
+        }
+    }
+    if !quiet || !had_requests {
+        bring_to_front(app);
+    }
+}
+
+fn handle_args(app: &tauri::AppHandle, args: &[String]) {
+    if args.iter().any(|a| a == "--minimized") && args.len() == 2 {
+        return; // started with Windows while already running: nothing to do
+    }
+    match parse_args(args.iter().skip(1)) {
+        Ok(reqs) => handle_requests(app, reqs),
+        Err(e) => {
+            bring_to_front(app);
+            let _ = app.emit("error", e);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- commands
+
+type CmdResult<T> = Result<T, String>;
+
+#[tauri::command]
+fn get_queue(state: tauri::State<AppState>) -> QueueView {
+    state.queue.snapshot()
+}
+
+#[tauri::command]
+fn add_job(
+    state: tauri::State<AppState>,
+    kind: JobKind,
+    sources: Vec<String>,
+    dests: Vec<String>,
+    conflict: Option<ConflictPolicy>,
+    position: Option<Position>,
+) -> CmdResult<Vec<u64>> {
+    if sources.is_empty() {
+        return Err("Scegli almeno un file o una cartella da copiare.".into());
+    }
+    let mut targets: Vec<PathBuf> = Vec::new();
+    for d in dests.iter().map(|d| d.trim()).filter(|d| !d.is_empty()) {
+        let p = PathBuf::from(d);
+        if !targets.contains(&p) {
+            targets.push(p);
+        }
+    }
+    if targets.is_empty() {
+        return Err("Scegli la cartella di destinazione.".into());
+    }
+    if kind == JobKind::Move && targets.len() > 1 {
+        return Err("Uno spostamento va in una sola destinazione. Per più destinazioni usa Copia.".into());
+    }
+    let spec = JobSpec {
+        kind,
+        sources: sources.into_iter().map(PathBuf::from).collect(),
+        dest: PathBuf::new(),
+        conflict: conflict.unwrap_or(state.settings().default_conflict),
+        clear_clipboard: false,
+    };
+    Ok(state.queue.add_to_each(spec, &targets, position.unwrap_or_default()))
+}
+
+#[tauri::command]
+fn job_action(state: tauri::State<AppState>, id: u64, action: String) -> bool {
+    let q = &state.queue;
+    match action.as_str() {
+        "pause" => q.pause(id),
+        "resume" => q.resume(id),
+        "cancel" => q.cancel(id),
+        "remove" => q.remove(id),
+        "retry" => q.retry(id),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+fn answer_conflict(state: tauri::State<AppState>, id: u64, choice: ConflictPolicy, apply_to_all: bool) -> bool {
+    state.queue.answer(id, ConflictAnswer { choice, apply_to_all })
+}
+
+#[tauri::command]
+fn get_default_handler() -> bool {
+    shell::default_handler_enabled()
+}
+
+#[tauri::command]
+fn set_default_handler(enabled: bool) -> CmdResult<bool> {
+    shell::set_default_handler(enabled)?;
+    Ok(shell::default_handler_enabled())
+}
+
+#[tauri::command]
+fn move_job(state: tauri::State<AppState>, id: u64, index: usize) -> bool {
+    state.queue.move_to(id, index)
+}
+
+#[tauri::command]
+fn set_job_conflict(state: tauri::State<AppState>, id: u64, conflict: ConflictPolicy) -> bool {
+    state.queue.set_conflict(id, conflict)
+}
+
+#[tauri::command]
+fn queue_action(state: tauri::State<AppState>, action: String) {
+    match action.as_str() {
+        "pause-all" => state.queue.pause_all(),
+        "resume-all" => state.queue.resume_all(),
+        "clear-finished" => state.queue.clear_finished(),
+        _ => {}
+    }
+}
+
+#[tauri::command]
+fn get_settings(state: tauri::State<AppState>) -> Settings {
+    state.settings()
+}
+
+/// Shrinks the window for the compact view (`height` = what the page needs)
+/// or, with no height, puts back the size it had before.
+#[tauri::command]
+fn set_compact_window(window: tauri::WebviewWindow, state: tauri::State<AppState>, height: Option<f64>) -> CmdResult<()> {
+    use tauri::{LogicalSize, Size};
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let current = window.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
+    let mut saved = state.normal_size.lock().map_err(|e| e.to_string())?;
+    match height {
+        Some(h) => {
+            let width = if saved.is_some() { current.width } else { 440.0 };
+            if saved.is_none() {
+                *saved = Some(current);
+            }
+            window.set_min_size(Some(Size::Logical(LogicalSize::new(340.0, 100.0)))).map_err(|e| e.to_string())?;
+            window.set_size(Size::Logical(LogicalSize::new(width, h.clamp(100.0, 900.0)))).map_err(|e| e.to_string())?;
+        }
+        None => {
+            window.set_min_size(Some(Size::Logical(LogicalSize::new(520.0, 320.0)))).map_err(|e| e.to_string())?;
+            if let Some(size) = saved.take() {
+                window.set_size(Size::Logical(size)).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_settings(state: tauri::State<AppState>, settings: Settings) -> CmdResult<()> {
+    state.queue.set_max_parallel(settings.max_parallel);
+    state.queue.set_parallel_by_disk(settings.parallel_by_disk);
+    if let Ok(mut s) = state.settings.lock() {
+        *s = settings.clone();
+    }
+    if let Some(path) = &state.settings_path {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+        std::fs::write(path, json).map_err(|e| format!("impossibile salvare le impostazioni: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
+    app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+async fn pick_folders(app: tauri::AppHandle) -> Vec<String> {
+    app.dialog()
+        .file()
+        .blocking_pick_folders()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+#[tauri::command]
+async fn pick_files(app: tauri::AppHandle) -> Vec<String> {
+    app.dialog()
+        .file()
+        .blocking_pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+#[tauri::command]
+fn open_folder(path: String) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
+#[tauri::command]
+fn shell_status() -> shell::ShellStatus {
+    shell::status()
+}
+
+#[tauri::command]
+fn shell_install(install: bool) -> CmdResult<shell::ShellStatus> {
+    shell::set_installed(install)?;
+    Ok(shell::status())
+}
+
+#[tauri::command]
+fn get_autostart() -> bool {
+    shell::autostart_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> CmdResult<bool> {
+    shell::set_autostart(enabled)?;
+    Ok(shell::autostart_enabled())
+}
+
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.state::<AppState>().queue.shutdown();
+    app.exit(0);
+}
+
+// ---------------------------------------------------------------- tray / thumbnail text
+
+/// What the tray tooltip and the taskbar thumbnail say about active work.
+struct Summary {
+    title: String,
+    subtitle: String,
+    progress: f64,
+    speed: f64,
+}
+
+fn human_bytes(n: f64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n;
+    let mut i = 0;
+    while v >= 1024.0 && i < units.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    let s = if v < 10.0 && i > 0 { format!("{v:.1}") } else { format!("{v:.0}") };
+    format!("{} {}", s.replace('.', ","), units[i])
+}
+
+fn human_time(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs} s"),
+        60..=3599 => format!("{} min", secs.div_ceil(60)),
+        _ => format!("{} h {:02} min", secs / 3600, (secs % 3600) / 60),
+    }
+}
+
+impl Summary {
+    fn of(snap: &QueueView) -> Option<Summary> {
+        let progress = snap.overall?;
+        let active: Vec<_> = snap.jobs.iter().filter(|j| j.status.is_active()).collect();
+        let first = active.first()?;
+        let name = first
+            .sources
+            .first()
+            .map(|p| p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(p).to_string())
+            .unwrap_or_default();
+        let verb = match first.kind {
+            JobKind::Copy => "Copia",
+            JobKind::Move => "Spostamento",
+        };
+        let more = first.sources.len().saturating_sub(1);
+        let mut title = if more > 0 { format!("{verb} di {name} e altri {more}") } else { format!("{verb} di {name}") };
+        if active.len() > 1 {
+            title.push_str(&format!(" (+{} job)", active.len() - 1));
+        }
+        let waiting = snap.jobs.iter().filter(|j| j.status == JobStatus::Queued).count();
+        let speed: f64 = active.iter().map(|j| j.bytes_per_sec).sum();
+        let pct = (progress * 100.0).floor() as u64;
+        let mut subtitle = if snap.paused || active.iter().all(|j| j.status == JobStatus::Paused) {
+            format!("In pausa · {pct}%")
+        } else {
+            let mut s = format!("{pct}% · {}/s", human_bytes(speed));
+            if let Some(eta) = first.eta_secs {
+                s.push_str(&format!(" · mancano {}", human_time(eta)));
+            }
+            s
+        };
+        if waiting > 0 {
+            subtitle.push_str(&format!(" · {waiting} in coda"));
+        }
+        Some(Summary { title, subtitle, progress, speed })
+    }
+}
+
+fn publish_chart(app: &tauri::AppHandle, data: Option<chart::ChartData>) {
+    #[cfg(windows)]
+    {
+        let _ = app.run_on_main_thread(move || thumb::update(data));
+    }
+    #[cfg(not(windows))]
+    let _ = (app, data);
+}
+
+// ---------------------------------------------------------------- main
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            handle_args(app, &argv);
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let settings_path = app.path().app_config_dir().ok().map(|d| d.join("settings.json"));
+            let settings: Settings = settings_path
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            let queue = Queue::new(make_executor());
+            queue.set_max_parallel(settings.max_parallel);
+            queue.set_parallel_by_disk(settings.parallel_by_disk);
+            app.manage(AppState { queue: queue.clone(), settings: Mutex::new(settings), settings_path, normal_size: Mutex::new(None) });
+
+            // Notification-area icon: click to open, menu to pause or quit.
+            let open_i = MenuItem::with_id(app, "open", "Apri Zcopier", true, None::<&str>)?;
+            let pause_i = MenuItem::with_id(app, "pause", "Pausa coda", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Esci", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open_i, &pause_i, &sep, &quit_i])?;
+            let tray_queue = queue.clone();
+            let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+                .tooltip("Zcopier")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id().as_ref() {
+                    "open" => bring_to_front(app),
+                    "pause" => {
+                        if tray_queue.snapshot().paused {
+                            tray_queue.resume_all();
+                        } else {
+                            tray_queue.pause_all();
+                        }
+                    }
+                    "quit" => request_quit(app),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        bring_to_front(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+
+            #[cfg(windows)]
+            if let Some(w) = app.get_webview_window("main") {
+                if let Ok(h) = w.hwnd() {
+                    thumb::install(h.0 as isize);
+                }
+            }
+
+            // Push queue snapshots to the UI, the taskbar button and the tray.
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let mut last_version = u64::MAX;
+                let mut last_overall: Option<f64> = None;
+                let mut last_tip = String::new();
+                let mut last_paused = None;
+                let mut samples: Vec<chart::Sample> = Vec::new();
+                let mut tick = 0u64;
+                let mut asked = false;
+                loop {
+                    thread::sleep(Duration::from_millis(250));
+                    tick += 1;
+                    let snap = queue.snapshot();
+                    let active = snap.overall.is_some();
+                    if snap.version != last_version || active {
+                        last_version = snap.version;
+                        let _ = handle.emit("queue", &snap);
+                    }
+                    if snap.overall != last_overall {
+                        last_overall = snap.overall;
+                        if let Some(w) = handle.get_webview_window("main") {
+                            use tauri::window::{ProgressBarState, ProgressBarStatus};
+                            let state = match snap.overall {
+                                Some(p) => ProgressBarState {
+                                    status: Some(if snap.paused { ProgressBarStatus::Paused } else { ProgressBarStatus::Normal }),
+                                    progress: Some((p * 100.0).round() as u64),
+                                },
+                                None => ProgressBarState { status: Some(ProgressBarStatus::None), progress: None },
+                            };
+                            let _ = w.set_progress_bar(state);
+                        }
+                    }
+
+                    // A conflict needs an answer: come out of the tray.
+                    let asking = snap.jobs.iter().any(|j| j.question.is_some());
+                    if asking && !asked {
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || bring_to_front(&h));
+                    }
+                    asked = asking;
+
+                    let summary = Summary::of(&snap);
+                    if last_paused != Some(snap.paused) {
+                        last_paused = Some(snap.paused);
+                        let _ = pause_i.set_text(if snap.paused { "Riprendi coda" } else { "Pausa coda" });
+                    }
+                    let tip = match &summary {
+                        Some(s) => format!("Zcopier\n{}\n{}", s.title, s.subtitle),
+                        None => "Zcopier".to_string(),
+                    };
+                    if tip != last_tip {
+                        if let Some(t) = handle.tray_by_id(TRAY_ID) {
+                            let _ = t.set_tooltip(Some(tip.as_str()));
+                        }
+                        last_tip = tip;
+                    }
+
+                    // Mini chart for the taskbar thumbnail, refreshed once a second.
+                    match summary {
+                        Some(s) => {
+                            if !snap.paused {
+                                chart::push_sample(&mut samples, (s.progress, s.speed), 240);
+                            }
+                            if tick.is_multiple_of(4) {
+                                let data = chart::ChartData {
+                                    title: s.title,
+                                    subtitle: s.subtitle,
+                                    progress: s.progress,
+                                    paused: snap.paused,
+                                    samples: samples.clone(),
+                                };
+                                publish_chart(&handle, Some(data));
+                            }
+                        }
+                        None => {
+                            if !samples.is_empty() {
+                                samples.clear();
+                                publish_chart(&handle, None);
+                            }
+                        }
+                    }
+                }
+            });
+
+            let args: Vec<String> = std::env::args().collect();
+            let minimized = args.iter().any(|a| a == "--minimized");
+            let close_to_tray = app.state::<AppState>().settings().close_to_tray;
+            if minimized {
+                // Started with Windows: stay out of the way.
+                if !close_to_tray {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.minimize();
+                    }
+                }
+                handle_args(app.handle(), &args);
+            } else {
+                handle_args(app.handle(), &args);
+                bring_to_front(app.handle());
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                let state = window.state::<AppState>();
+                if state.settings().close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else if state.queue.has_pending_work() {
+                    api.prevent_close();
+                    let _ = window.emit("confirm-close", ());
+                } else {
+                    state.queue.shutdown();
+                }
+            }
+            WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                let paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                let _ = window.emit("files-dropped", paths);
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_queue,
+            add_job,
+            job_action,
+            move_job,
+            set_job_conflict,
+            queue_action,
+            get_settings,
+            set_settings,
+            pick_folder,
+            pick_folders,
+            pick_files,
+            open_folder,
+            shell_status,
+            shell_install,
+            get_autostart,
+            set_autostart,
+            answer_conflict,
+            set_compact_window,
+            get_default_handler,
+            set_default_handler,
+            quit,
+        ])
+        .run(tauri::generate_context!())
+        .expect("errore all'avvio di Zcopier");
+}
