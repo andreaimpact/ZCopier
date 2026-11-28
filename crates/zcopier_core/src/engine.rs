@@ -88,6 +88,7 @@ unsafe extern "system" fn copy_progress_routine(
     let delta = current.saturating_sub(state.last_bytes.get());
     state.last_bytes.set(current);
     ctx.progress.bytes_done.fetch_add(delta, Ordering::Relaxed);
+    ctx.progress.current_bytes.store(current, Ordering::Relaxed);
     PROGRESS_CONTINUE
 }
 
@@ -159,7 +160,7 @@ fn copy_one(item: &CopyItem, ctx: &Ctx) -> Option<PathBuf> {
     if !ctx.control.wait_if_paused() {
         return None;
     }
-    ctx.progress.set_current(display_path(&item.src_path));
+    ctx.progress.set_current_file(display_path(&item.src_path), item.size);
     let (dest, replace) = match plan_file(item, ctx) {
         Plan::Skip => {
             ctx.progress.files_skipped.fetch_add(1, Ordering::Relaxed);
@@ -196,6 +197,7 @@ fn copy_one(item: &CopyItem, ctx: &Ctx) -> Option<PathBuf> {
             if item.size > reported {
                 ctx.progress.bytes_done.fetch_add(item.size - reported, Ordering::Relaxed);
             }
+            ctx.progress.current_bytes.store(item.size, Ordering::Relaxed);
             ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);
             Some(dest)
         }
@@ -214,7 +216,7 @@ fn rename_one(item: &CopyItem, ctx: &Ctx) {
     if !ctx.control.wait_if_paused() {
         return;
     }
-    ctx.progress.set_current(display_path(&item.src_path));
+    ctx.progress.set_current_file(display_path(&item.src_path), item.size);
     let (dest, replace) = match plan_file(item, ctx) {
         Plan::Skip => {
             ctx.progress.files_skipped.fetch_add(1, Ordering::Relaxed);

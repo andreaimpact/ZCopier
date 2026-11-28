@@ -288,6 +288,9 @@ pub struct LiveProgress {
     pub bytes_done: AtomicU64,
     pub files_skipped: AtomicUsize,
     current: Mutex<String>,
+    /// Bytes written of the file shown in `current`, and its size.
+    pub current_bytes: AtomicU64,
+    pub current_size: AtomicU64,
 }
 
 impl LiveProgress {
@@ -309,6 +312,13 @@ impl LiveProgress {
         }
     }
 
+    /// Starts showing a new file: name, size, nothing written yet.
+    pub fn set_current_file(&self, name: impl Into<String>, size: u64) {
+        self.current_size.store(size, Ordering::Relaxed);
+        self.current_bytes.store(0, Ordering::Relaxed);
+        self.set_current(name);
+    }
+
     pub fn current(&self) -> String {
         self.current.lock().map(|c| c.clone()).unwrap_or_default()
     }
@@ -320,7 +330,7 @@ impl LiveProgress {
         self.files_done.store(0, Ordering::SeqCst);
         self.bytes_done.store(0, Ordering::SeqCst);
         self.files_skipped.store(0, Ordering::SeqCst);
-        self.set_current("");
+        self.set_current_file("", 0);
     }
 }
 
@@ -355,8 +365,13 @@ pub struct JobView {
     pub bytes_done: u64,
     pub files_skipped: usize,
     pub current: String,
+    /// Progress of the file in `current`.
+    pub current_bytes: u64,
+    pub current_size: u64,
     pub bytes_per_sec: f64,
     pub eta_secs: Option<u64>,
+    /// Time since the job started (frozen once it ends).
+    pub elapsed_secs: Option<u64>,
     pub failures: Vec<FailureView>,
     pub failure_count: usize,
     /// A file conflict waiting for the user's answer.
@@ -371,8 +386,19 @@ pub struct QueueView {
     pub paused: bool,
     pub max_parallel: usize,
     pub jobs: Vec<JobView>,
-    /// Overall progress of unfinished jobs, 0.0 to 1.0, if anything is active.
+    /// Overall progress of running, paused and queued jobs, 0.0 to 1.0, if there are any.
     pub overall: Option<f64>,
+    /// Bytes of the unfinished jobs, summed.
+    pub total_bytes: u64,
+    pub bytes_done: u64,
+    /// Speed of all running jobs together.
+    pub bytes_per_sec: f64,
+    /// Time left for every unfinished job.
+    pub eta_secs: Option<u64>,
+    /// True while some job has not been measured yet, so the real time left is longer.
+    pub eta_partial: bool,
+    /// Time since the queue got busy (or how long the last busy stretch took).
+    pub elapsed_secs: Option<u64>,
 }
 
 /// Turns a long-path (`\\?\C:\x`, `\\?\UNC\srv\x`) back into the form users know.

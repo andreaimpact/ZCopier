@@ -30,6 +30,15 @@ struct Job {
     question: Option<ConflictQuestion>,
     answer: Option<ConflictAnswer>,
     speed: SpeedMeter,
+    started: Option<Instant>,
+    ended: Option<Instant>,
+}
+
+impl Job {
+    fn elapsed(&self) -> Option<u64> {
+        let start = self.started?;
+        Some(self.ended.unwrap_or_else(Instant::now).duration_since(start).as_secs())
+    }
 }
 
 #[derive(Default)]
@@ -68,6 +77,9 @@ struct State {
     max_parallel: usize,
     version: u64,
     shutdown: bool,
+    /// When the queue last went from idle to busy, and how long the last busy stretch took.
+    busy_since: Option<Instant>,
+    last_busy: Option<Duration>,
 }
 
 impl State {
@@ -106,6 +118,8 @@ impl Queue {
                 max_parallel: 1,
                 version: 0,
                 shutdown: false,
+                busy_since: None,
+                last_busy: None,
             }),
             wake: Condvar::new(),
         });
@@ -142,9 +156,14 @@ impl Queue {
                         {
                             job.status = JobStatus::Running;
                             job.force = false;
+                            job.started = Some(Instant::now());
+                            job.ended = None;
                             job.control.set_paused(false);
                             job.control.set_resolver(Some(self.resolver_for(job.id)));
                             let picked = (job.id, job.spec.clone(), job.control.clone(), job.progress.clone());
+                            if st.busy_since.is_none() {
+                                st.busy_since = Some(Instant::now());
+                            }
                             st.bump();
                             break picked;
                         }
@@ -173,6 +192,7 @@ impl Queue {
                                 JobStatus::Failed
                             };
                             job.failures = outcome.failures;
+                            job.ended = Some(Instant::now());
                         }
                     }
                     q.changed(st);
@@ -243,6 +263,22 @@ impl Queue {
         self.insert(spec, position)
     }
 
+    /// One job per destination. With more than one destination the jobs
+    /// start together, in parallel, whatever the parallel-jobs setting says.
+    pub fn add_to_each(&self, spec: JobSpec, dests: &[std::path::PathBuf], position: Position) -> Vec<u64> {
+        let position = if dests.len() > 1 { Position::Now } else { position };
+        // Top and Now insert ahead of the others, so go backwards to keep the order.
+        let mut ids: Vec<u64> = if position == Position::End {
+            dests.iter().map(|d| self.insert(JobSpec { dest: d.clone(), ..spec.clone() }, position)).collect()
+        } else {
+            dests.iter().rev().map(|d| self.insert(JobSpec { dest: d.clone(), ..spec.clone() }, position)).collect()
+        };
+        if position != Position::End {
+            ids.reverse();
+        }
+        ids
+    }
+
     fn insert(&self, spec: JobSpec, position: Position) -> u64 {
         let mut st = self.lock();
         let id = st.next_id;
@@ -267,6 +303,8 @@ impl Queue {
             question: None,
             answer: None,
             speed: SpeedMeter::default(),
+            started: None,
+            ended: None,
         });
         self.changed(st);
         id
@@ -361,6 +399,8 @@ impl Queue {
         job.control = Arc::new(JobControl::new());
         job.progress.reset();
         job.failures.clear();
+        job.started = None;
+        job.ended = None;
         self.changed(st);
         true
     }
@@ -424,6 +464,8 @@ impl Queue {
         let mut total = 0u64;
         let mut done = 0u64;
         let mut any_active = false;
+        let mut unmeasured = false;
+        let mut speed = 0.0;
         let paused = st.paused;
         let jobs: Vec<JobView> = st
             .jobs
@@ -435,10 +477,15 @@ impl Queue {
                 let bytes_done = p.bytes_done.load(std::sync::atomic::Ordering::Relaxed).min(total_bytes.max(1));
                 let running = j.status == JobStatus::Running;
                 let bps = j.speed.sample(bytes_done, running);
-                if j.status.is_active() {
+                // Jobs waiting their turn count too: the bar covers the whole queue.
+                if j.status.is_active() || j.status == JobStatus::Queued {
                     any_active = true;
                     total += total_bytes;
                     done += bytes_done;
+                    speed += bps;
+                    if matches!(p.phase(), Phase::Waiting | Phase::Scanning) {
+                        unmeasured = true;
+                    }
                 }
                 let eta = if running && bps > 1.0 && total_bytes > bytes_done {
                     Some(((total_bytes - bytes_done) as f64 / bps).ceil() as u64)
@@ -459,8 +506,11 @@ impl Queue {
                     bytes_done,
                     files_skipped: p.files_skipped.load(std::sync::atomic::Ordering::Relaxed),
                     current: p.current(),
+                    current_bytes: p.current_bytes.load(std::sync::atomic::Ordering::Relaxed),
+                    current_size: p.current_size.load(std::sync::atomic::Ordering::Relaxed),
                     bytes_per_sec: bps,
                     eta_secs: eta,
+                    elapsed_secs: j.elapsed(),
                     failures: j
                         .failures
                         .iter()
@@ -472,7 +522,21 @@ impl Queue {
                 }
             })
             .collect();
+        let now = Instant::now();
+        if any_active {
+            st.busy_since.get_or_insert(now);
+        } else if let Some(since) = st.busy_since.take() {
+            st.last_busy = Some(now.duration_since(since));
+        }
+        let elapsed = st.busy_since.map(|s| now.duration_since(s)).or(st.last_busy).map(|d| d.as_secs());
+        let eta = if any_active && speed > 1.0 && total > done { Some(((total - done) as f64 / speed).ceil() as u64) } else { None };
         QueueView {
+            total_bytes: total,
+            bytes_done: done,
+            bytes_per_sec: speed,
+            eta_secs: eta,
+            eta_partial: unmeasured,
+            elapsed_secs: elapsed,
             version: st.version,
             paused,
             max_parallel: st.max_parallel,
@@ -717,5 +781,38 @@ mod tests {
         q.resume_all();
         wait_for(&q, a, JobStatus::Running);
         assert!(!q.set_conflict(a, ConflictPolicy::Overwrite));
+    }
+
+    #[test]
+    fn several_destinations_run_in_parallel() {
+        let q = Queue::new(Fake { steps: 20, fail_on: None });
+        let ids = q.add_to_each(spec("a"), &[PathBuf::from("d1"), PathBuf::from("d2")], Position::End);
+        assert_eq!(ids.len(), 2);
+        wait_for(&q, ids[0], JobStatus::Running);
+        wait_for(&q, ids[1], JobStatus::Running);
+        let snap = q.snapshot();
+        assert_eq!(snap.jobs.iter().map(|j| j.dest.as_str()).collect::<Vec<_>>(), vec!["d1", "d2"]);
+        wait_for(&q, ids[0], JobStatus::Done);
+        wait_for(&q, ids[1], JobStatus::Done);
+    }
+
+    #[test]
+    fn times_and_queue_totals() {
+        let q = Queue::new(Fake { steps: 10, fail_on: None });
+        let a = q.add(spec("a"));
+        let b = q.add(spec("b"));
+        wait_for(&q, a, JobStatus::Running);
+        thread::sleep(Duration::from_millis(80));
+        let snap = q.snapshot();
+        assert!(snap.elapsed_secs.is_some(), "the queue is busy");
+        assert!(snap.jobs[0].elapsed_secs.is_some());
+        assert!(snap.jobs[1].elapsed_secs.is_none(), "b has not started");
+        assert!(snap.eta_partial, "b has not been measured yet");
+        assert!(snap.total_bytes >= 100);
+        wait_for(&q, b, JobStatus::Done);
+        let snap = q.snapshot();
+        assert_eq!(snap.overall, None);
+        assert!(snap.elapsed_secs.is_some(), "keeps the last busy time");
+        assert!(snap.jobs.iter().all(|j| j.elapsed_secs.is_some()));
     }
 }
