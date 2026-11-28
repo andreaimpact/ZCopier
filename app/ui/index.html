@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zcopier</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Zcopier</h1>
+        <p id="summary" class="muted">Nessun trasferimento in coda</p>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="btn-new" class="primary" title="Aggiungi un nuovo job alla coda">+ Nuovo job</button>
+      <button id="btn-pause-all" title="Mette in pausa tutta la coda">Pausa coda</button>
+      <button id="btn-clear" title="Toglie dalla lista i job conclusi">Pulisci conclusi</button>
+      <button id="btn-settings" class="icon" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
+    </div>
+  </header>
+  <div class="overall" id="overall"><div class="overall-fill" id="overall-fill"></div></div>
+
+  <main>
+    <ol id="jobs" class="jobs" aria-label="Coda dei trasferimenti"></ol>
+    <div id="empty" class="empty">
+      <div class="empty-art" aria-hidden="true"></div>
+      <h2>La coda è vuota</h2>
+      <p>Trascina qui file o cartelle, usa <b>+ Nuovo job</b>, oppure in Esplora risorse
+        fai clic destro e scegli <b>Zcopier</b>. Trascinando col tasto destro trovi
+        <b>Copia qui con Zcopier</b>.</p>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <!-- New job -->
+  <dialog id="dlg-new">
+    <form method="dialog" id="form-new">
+      <h2>Nuovo job</h2>
+      <div class="seg" role="radiogroup" aria-label="Operazione">
+        <label><input type="radio" name="kind" value="copy" checked> Copia</label>
+        <label><input type="radio" name="kind" value="move"> Sposta</label>
+      </div>
+      <label class="field-label">Da copiare</label>
+      <ul id="new-sources" class="sources"></ul>
+      <div class="row">
+        <button type="button" id="new-add-files">Aggiungi file…</button>
+        <button type="button" id="new-add-folders">Aggiungi cartelle…</button>
+      </div>
+      <label class="field-label" for="new-dest">Destinazione</label>
+      <div class="row">
+        <input id="new-dest" type="text" placeholder="Cartella di destinazione" spellcheck="false">
+        <button type="button" id="new-pick-dest">Scegli…</button>
+      </div>
+      <label class="field-label" for="new-conflict">Se un file esiste già</label>
+      <select id="new-conflict"></select>
+      <p id="new-error" class="error" hidden></p>
+      <div class="row end">
+        <button type="button" id="new-cancel">Annulla</button>
+        <button type="submit" class="primary" id="new-ok">Aggiungi alla coda</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="dlg-settings">
+    <form method="dialog" id="form-settings">
+      <h2>Impostazioni</h2>
+      <label class="field-label" for="set-conflict">Regola predefinita se un file esiste già</label>
+      <select id="set-conflict"></select>
+      <label class="field-label" for="set-parallel">Job eseguiti contemporaneamente</label>
+      <select id="set-parallel">
+        <option value="1">1 (consigliato)</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+      </select>
+      <h3>Esplora risorse</h3>
+      <p id="shell-status" class="muted">Verifica in corso…</p>
+      <div class="row">
+        <button type="button" id="shell-install">Attiva integrazione</button>
+        <button type="button" id="shell-remove">Disattiva</button>
+      </div>
+      <div class="row end">
+        <button type="submit" class="primary">Chiudi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Close confirmation -->
+  <dialog id="dlg-close">
+    <form method="dialog">
+      <h2>Ci sono trasferimenti in corso</h2>
+      <p>Se chiudi Zcopier adesso, i job in corso vengono interrotti e quelli in coda non partono.</p>
+      <div class="row end">
+        <button value="stay" class="primary">Resta aperto</button>
+        <button value="quit" class="danger" id="close-quit">Interrompi e chiudi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="tpl-job">
+    <li class="job" draggable="false">
+      <div class="handle" title="Trascina per riordinare" aria-hidden="true" draggable="true">⋮⋮</div>
+      <div class="body">
+        <div class="top">
+          <span class="kind"></span>
+          <span class="title"></span>
+          <span class="chip"></span>
+        </div>
+        <div class="route">
+          <span class="arrow">→</span>
+          <a href="#" class="dest" title="Apri la cartella di destinazione"></a>
+        </div>
+        <div class="progress"><div class="fill"></div></div>
+        <div class="stats">
+          <span class="files"></span>
+          <span class="bytes"></span>
+          <span class="speed"></span>
+          <span class="eta"></span>
+        </div>
+        <div class="current muted"></div>
+        <details class="failures" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
+      </div>
+      <div class="controls">
+        <select class="conflict" title="Se un file esiste già"></select>
+        <div class="btns">
+          <button class="b-up icon" title="Sposta su">▲</button>
+          <button class="b-down icon" title="Sposta giù">▼</button>
+          <button class="b-pause" title="Pausa">Pausa</button>
+          <button class="b-resume" title="Riprendi">Riprendi</button>
+          <button class="b-retry" title="Rimetti in coda">Riprova</button>
+          <button class="b-cancel" title="Annulla il job">Annulla</button>
+          <button class="b-remove icon" title="Togli dalla lista">✕</button>
+        </div>
+      </div>
+    </li>
+  </template>
+
+  <script src="main.js"></script>
+</body>
+</html>
