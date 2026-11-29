@@ -1,0 +1,142 @@
+name: Release
+
+# Publishes a Zcopier release (installer + portable zip) that installed apps find
+# with "Check for updates". See RELEASING.md for the versioning policy.
+#
+# Starts by hand (Actions -> Release -> Run workflow) or when a pull request
+# labelled release:patch, release:minor or release:major is merged into main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Which part of the version to bump"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+       (contains(github.event.pull_request.labels.*.name, 'release:patch') ||
+        contains(github.event.pull_request.labels.*.name, 'release:minor') ||
+        contains(github.event.pull_request.labels.*.name, 'release:major')))
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Choose the version
+        id: ver
+        shell: pwsh
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          $bump = $env:INPUT_BUMP
+          if (-not $bump) {
+            $labels = $env:LABELS | ConvertFrom-Json
+            $bump = if ($labels -contains 'release:major') { 'major' } elseif ($labels -contains 'release:minor') { 'minor' } else { 'patch' }
+          }
+          $conf = Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $cur = [version]$conf.version
+          if (-not (git tag --list "v$cur")) {
+            # The current version has never been released (first release): publish it as is.
+            $next = $cur
+          } else {
+            $next = switch ($bump) {
+              'major' { [version]::new($cur.Major + 1, 0, 0) }
+              'minor' { [version]::new($cur.Major, $cur.Minor + 1, 0) }
+              default { [version]::new($cur.Major, $cur.Minor, $cur.Build + 1) }
+            }
+          }
+          $v = "$($next.Major).$($next.Minor).$($next.Build)"
+          if (git tag --list "v$v") { throw "Tag v$v already exists" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $cur -> $v ($bump)"
+
+      - name: Write the version and the changelog
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          $c = Get-Content Cargo.toml -Raw
+          $c = $c -replace '(?ms)(\[workspace\.package\].*?^version\s*=\s*")[^"]*(")', "`${1}$env:V`${2}"
+          Set-Content Cargo.toml $c -NoNewline
+          $t = Get-Content app/src-tauri/tauri.conf.json -Raw
+          $t = $t -replace '("version"\s*:\s*")[^"]*(")', "`${1}$env:V`${2}"
+          Set-Content app/src-tauri/tauri.conf.json $t -NoNewline
+          cargo update --workspace
+
+          # [Unreleased] becomes this version; its lines are the release notes.
+          $log = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($log, '(?ms)^## \[Unreleased\]\s*\r?\n(.*?)(?=^## \[|\z)')
+          if (-not $m.Success) { throw "CHANGELOG.md has no [Unreleased] section" }
+          $notes = $m.Groups[1].Value.Trim()
+          if (-not $notes) { $notes = "- Maintenance release." }
+          $date = Get-Date -Format 'yyyy-MM-dd'
+          $section = "## [Unreleased]`n`n## [$env:V] - $date`n`n$notes`n`n"
+          $log = $log.Substring(0, $m.Index) + $section + $log.Substring($m.Index + $m.Length)
+          Set-Content CHANGELOG.md $log -NoNewline
+          $rev = (Select-String -Path crates/zcopier_core/Cargo.toml -Pattern 'rev = "([0-9a-f]{40})"').Matches[0].Groups[1].Value
+          $notes += "`n`nBetterCopy engine: [``$($rev.Substring(0,7))``](https://github.com/articulite/BetterCopy/commit/$rev)"
+          Set-Content "$env:RUNNER_TEMP/notes.md" $notes
+          git diff --stat
+
+      - name: Test
+        run: cargo test --workspace --exclude zcopier_shell
+
+      - name: Build release
+        run: cargo build --release --workspace
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build installer (NSIS)
+        working-directory: app/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config tauri.installer.conf.json
+
+      - name: Package portable zip
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          $out = "dist/Zcopier"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item target/release/zcopier.exe, target/release/zcopier_shell.dll $out
+          Copy-Item scripts/install.ps1, scripts/uninstall.ps1 $out
+          Copy-Item README.md, CHANGELOG.md, LICENSE, LICENSE-BetterCopy $out
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/Zcopier-portable-$env:V.zip"
+
+      - name: Commit, tag and publish
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock app/src-tauri/tauri.conf.json CHANGELOG.md
+          git commit -m "Release $env:V"
+          git tag "v$env:V"
+          git push origin HEAD:main "v$env:V"
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          gh release create "v$env:V" $setup.FullName "dist/Zcopier-portable-$env:V.zip" `
+            --title "Zcopier $env:V" --notes-file "$env:RUNNER_TEMP/notes.md"

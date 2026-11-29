@@ -66,7 +66,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            return Err(format!("riga non valida: {line}"));
+            return Err(format!("invalid line: {line}"));
         };
         match key.trim() {
             "op" => kind = Some(JobKind::parse(value).ok_or_else(|| format!("operazione sconosciuta: {value}"))?),
@@ -83,7 +83,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
     }
     let kind = kind.ok_or("operazione mancante (op=)")?;
     if sources.is_empty() {
-        return Err("nessun file sorgente".into());
+        return Err("no source files".into());
     }
     if ask_dest {
         dest = None;
@@ -119,7 +119,7 @@ pub fn write_job_text(req: &JobRequest) -> String {
 
 /// Reads a job file and deletes it (job files are one-shot).
 pub fn read_job_file(path: &Path) -> Result<JobRequest, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("impossibile leggere {}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let _ = std::fs::remove_file(path);
     parse_job_text(&text)
 }
@@ -144,7 +144,7 @@ where
     while i < args.len() {
         let a = args[i].as_str();
         if a == "--job" {
-            let f = args.get(i + 1).ok_or("--job richiede un file")?;
+            let f = args.get(i + 1).ok_or("--job needs a file")?;
             out.push(read_job_file(Path::new(f))?);
             i += 2;
             continue;
@@ -158,7 +158,7 @@ where
             while i < args.len() {
                 match args[i].as_str() {
                     "--conflict" => {
-                        let v = args.get(i + 1).ok_or("--conflict richiede un valore")?;
+                        let v = args.get(i + 1).ok_or("--conflict needs a value")?;
                         conflict = Some(ConflictPolicy::parse(v).ok_or_else(|| format!("regola conflitti sconosciuta: {v}"))?);
                         i += 2;
                     }

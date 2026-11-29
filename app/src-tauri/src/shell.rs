@@ -24,6 +24,7 @@ mod imp {
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use std::process::Command;
+    use zcopier_core::i18n::tr;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -71,7 +72,7 @@ mod imp {
         if ok {
             Ok(())
         } else {
-            Err("Non riesco a modificare l'avvio automatico nel registro.".into())
+            Err(tr("Could not change the startup entry in the registry.", "Non riesco a modificare l'avvio automatico nel registro.").into())
         }
     }
 
@@ -93,14 +94,22 @@ mod imp {
         if reg(&["add", SETTINGS_KEY, "/v", "DefaultHandler", "/t", "REG_DWORD", "/d", v, "/f"]) {
             Ok(())
         } else {
-            Err("Non riesco a salvare l'impostazione nel registro.".into())
+            Err(tr("Could not save the setting in the registry.", "Non riesco a salvare l'impostazione nel registro.").into())
         }
+    }
+
+    /// Read by zcopier_shell.dll to pick the language of its menu entries.
+    pub fn set_language(setting: &str) {
+        let _ = reg(&["add", SETTINGS_KEY, "/v", "Language", "/t", "REG_SZ", "/d", setting, "/f"]);
     }
 
     pub fn set_installed(install: bool) -> Result<(), String> {
         let dll = dll_path();
         if !dll.exists() {
-            return Err(format!("Non trovo {}. Deve stare nella stessa cartella di zcopier.exe.", dll.display()));
+            return Err(match zcopier_core::i18n::get() {
+                zcopier_core::i18n::Lang::It => format!("Non trovo {}. Deve stare nella stessa cartella di zcopier.exe.", dll.display()),
+                zcopier_core::i18n::Lang::En => format!("{} not found. It must be in the same folder as zcopier.exe.", dll.display()),
+            });
         }
         let mut cmd = Command::new("regsvr32");
         cmd.arg("/s");
@@ -111,7 +120,7 @@ mod imp {
         if st.success() {
             Ok(())
         } else {
-            Err(format!("regsvr32 non è riuscito (codice {:?})", st.code()))
+            Err(format!("{} ({:?})", tr("regsvr32 failed", "regsvr32 non è riuscito, codice"), st.code()))
         }
     }
 }
@@ -125,7 +134,7 @@ mod imp {
     }
 
     pub fn set_installed(_install: bool) -> Result<(), String> {
-        Err("L'integrazione con Esplora risorse esiste solo su Windows.".into())
+        Err("The File Explorer integration exists only on Windows.".into())
     }
 
     pub fn autostart_enabled() -> bool {
@@ -137,12 +146,14 @@ mod imp {
     }
 
     pub fn set_default_handler(_on: bool) -> Result<(), String> {
-        Err("Esiste solo su Windows.".into())
+        Err("Windows only.".into())
     }
 
     pub fn set_autostart(_on: bool) -> Result<(), String> {
-        Err("L'avvio automatico esiste solo su Windows.".into())
+        Err("Start with Windows exists only on Windows.".into())
     }
+
+    pub fn set_language(_setting: &str) {}
 }
 
-pub use imp::{autostart_enabled, default_handler_enabled, set_autostart, set_default_handler, set_installed, status};
+pub use imp::{autostart_enabled, default_handler_enabled, set_autostart, set_default_handler, set_installed, set_language, status};

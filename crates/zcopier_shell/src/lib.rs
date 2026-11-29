@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 
 use windows::core::{implement, w, Error, Interface, Result, GUID, HRESULT, IUnknown, PCWSTR, PSTR};
 use windows::Win32::Foundation::{
@@ -34,7 +34,7 @@ use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::ReleaseStgMedium;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW, HKEY, RRF_RT_REG_DWORD, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
@@ -179,7 +179,7 @@ fn dll_path() -> PathBuf {
 fn register() -> Result<()> {
     let dll = dll_path();
     let dll = dll.to_string_lossy();
-    for (clsid, title) in [(CLSID_CONTEXT_MENU, "Zcopier menu contestuale"), (CLSID_DRAG_DROP, "Zcopier trascinamento")] {
+    for (clsid, title) in [(CLSID_CONTEXT_MENU, "Zcopier context menu"), (CLSID_DRAG_DROP, "Zcopier drag and drop")] {
         let base = format!("Software\\Classes\\CLSID\\{}", guid_string(&clsid));
         set_value(&base, None, title)?;
         set_value(&format!("{base}\\InprocServer32"), None, &dll)?;
@@ -286,26 +286,66 @@ const fn cmd(op: Op, pos: Pos) -> Command {
     Command { op, pos }
 }
 
+// ---------------------------------------------------------------- language
+
+/// Italian menu entries; refreshed from the app's setting at every menu.
+static ITALIAN: AtomicBool = AtomicBool::new(false);
+
+/// HKCU\Software\Zcopier Language ("auto", "en", "it"), written by the app;
+/// "auto" or missing follows the Windows display language.
+fn refresh_language() {
+    let mut buf = [0u16; 16];
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Zcopier"),
+            w!("Language"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    let setting = if r == ERROR_SUCCESS {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..len])
+    } else {
+        String::new()
+    };
+    let italian = match setting.as_str() {
+        "it" => true,
+        "en" => false,
+        // LANG_ITALIAN is primary language 0x10.
+        _ => (unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff) == 0x10,
+    };
+    ITALIAN.store(italian, Ordering::Relaxed);
+}
+
+fn tr(en: &'static str, it: &'static str) -> &'static str {
+    if ITALIAN.load(Ordering::Relaxed) { it } else { en }
+}
+
 impl Command {
     fn label(&self, clipboard_is_move: bool) -> &'static str {
         let m = clipboard_is_move;
         match (self.op, self.pos) {
-            (Op::CopyTo, Pos::Now) => "Copia con Zcopier...",
-            (Op::MoveTo, Pos::Now) => "Sposta con Zcopier...",
-            (Op::CopyTo, _) => "Copia in...",
-            (Op::MoveTo, _) => "Sposta in...",
-            (Op::PasteInto, Pos::Now) if m => "Sposta qui dentro con Zcopier",
-            (Op::PasteInto, Pos::Now) => "Incolla qui dentro con Zcopier",
-            (Op::PasteInto, _) if m => "Sposta qui dentro",
-            (Op::PasteInto, _) => "Incolla qui dentro",
-            (Op::PasteHere, Pos::Now) if m => "Incolla (sposta) con Zcopier",
-            (Op::PasteHere, Pos::Now) => "Incolla con Zcopier",
-            (Op::PasteHere, _) if m => "Sposta qui",
-            (Op::PasteHere, _) => "Incolla qui",
-            (Op::CopyHere, Pos::Now) => "Copia qui con Zcopier",
-            (Op::MoveHere, Pos::Now) => "Sposta qui con Zcopier",
-            (Op::CopyHere, _) => "Copia qui",
-            (Op::MoveHere, _) => "Sposta qui",
+            (Op::CopyTo, Pos::Now) => tr("Copy with Zcopier...", "Copia con Zcopier..."),
+            (Op::MoveTo, Pos::Now) => tr("Move with Zcopier...", "Sposta con Zcopier..."),
+            (Op::CopyTo, _) => tr("Copy to...", "Copia in..."),
+            (Op::MoveTo, _) => tr("Move to...", "Sposta in..."),
+            (Op::PasteInto, Pos::Now) if m => tr("Move into this folder with Zcopier", "Sposta qui dentro con Zcopier"),
+            (Op::PasteInto, Pos::Now) => tr("Paste into this folder with Zcopier", "Incolla qui dentro con Zcopier"),
+            (Op::PasteInto, _) if m => tr("Move into this folder", "Sposta qui dentro"),
+            (Op::PasteInto, _) => tr("Paste into this folder", "Incolla qui dentro"),
+            (Op::PasteHere, Pos::Now) if m => tr("Paste (move) with Zcopier", "Incolla (sposta) con Zcopier"),
+            (Op::PasteHere, Pos::Now) => tr("Paste with Zcopier", "Incolla con Zcopier"),
+            (Op::PasteHere, _) if m => tr("Move here", "Sposta qui"),
+            (Op::PasteHere, _) => tr("Paste here", "Incolla qui"),
+            (Op::CopyHere, Pos::Now) => tr("Copy here with Zcopier", "Copia qui con Zcopier"),
+            (Op::MoveHere, Pos::Now) => tr("Move here with Zcopier", "Sposta qui con Zcopier"),
+            (Op::CopyHere, _) => tr("Copy here", "Copia qui"),
+            (Op::MoveHere, _) => tr("Move here", "Sposta qui"),
         }
     }
 
@@ -327,9 +367,12 @@ impl Command {
 
     fn help(&self) -> &'static str {
         match self.pos {
-            Pos::Now => "Avvia subito il trasferimento con Zcopier",
-            Pos::End => "Aggiunge il trasferimento in fondo alla coda di Zcopier",
-            Pos::Top => "Aggiunge il trasferimento in cima alla coda di Zcopier: parte appena finisce quello in corso",
+            Pos::Now => tr("Start the transfer with Zcopier right away", "Avvia subito il trasferimento con Zcopier"),
+            Pos::End => tr("Add the transfer at the end of the Zcopier queue", "Aggiunge il trasferimento in fondo alla coda di Zcopier"),
+            Pos::Top => tr(
+                "Add the transfer at the top of the Zcopier queue: it starts as soon as the running one ends",
+                "Aggiunge il trasferimento in cima alla coda di Zcopier: parte appena finisce quello in corso",
+            ),
         }
     }
 }
@@ -597,8 +640,8 @@ unsafe fn insert_queue_submenu(hmenu: HMENU, pos: u32, items: &[Command], st: &m
             AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null())?;
         }
         let label = match c.pos {
-            Pos::End => format!("In fondo alla coda: {}", c.label(is_move)),
-            Pos::Top => format!("In cima alla coda: {}", c.label(is_move)),
+            Pos::End => format!("{}: {}", tr("End of queue", "In fondo alla coda"), c.label(is_move)),
+            Pos::Top => format!("{}: {}", tr("Top of queue", "In cima alla coda"), c.label(is_move)),
             Pos::Now => c.label(is_move).to_string(),
         };
         let w = wide(&label);
@@ -614,6 +657,7 @@ const MAX_ITEMS: u32 = 16;
 
 impl IContextMenu_Impl for Extension_Impl {
     fn QueryContextMenu(&self, hmenu: HMENU, indexmenu: u32, idcmdfirst: u32, idcmdlast: u32, uflags: u32) -> Result<()> {
+        refresh_language();
         let mut st = self.state.borrow_mut();
         st.commands.clear();
         let max = idcmdlast.saturating_sub(idcmdfirst) + 1;
@@ -643,8 +687,14 @@ impl IContextMenu_Impl for Extension_Impl {
                     }
                     let direct = [cmd(Op::CopyHere, Pos::Now), cmd(Op::MoveHere, Pos::Now)];
                     let groups = [
-                        Group { title: "Zcopier, in fondo alla coda", items: vec![cmd(Op::CopyHere, Pos::End), cmd(Op::MoveHere, Pos::End)] },
-                        Group { title: "Zcopier, in cima alla coda", items: vec![cmd(Op::CopyHere, Pos::Top), cmd(Op::MoveHere, Pos::Top)] },
+                        Group {
+                            title: tr("Zcopier, end of queue", "Zcopier, in fondo alla coda"),
+                            items: vec![cmd(Op::CopyHere, Pos::End), cmd(Op::MoveHere, Pos::End)],
+                        },
+                        Group {
+                            title: tr("Zcopier, top of queue", "Zcopier, in cima alla coda"),
+                            items: vec![cmd(Op::CopyHere, Pos::Top), cmd(Op::MoveHere, Pos::Top)],
+                        },
                     ];
                     let pos = insert_block(hmenu, indexmenu, &direct, &groups, &mut st, idcmdfirst, false)?;
                     InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null())?;
