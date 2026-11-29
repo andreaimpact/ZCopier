@@ -23,6 +23,13 @@
       <button id="btn-settings" class="icon" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
     </div>
   </header>
+  <!-- A new version is available -->
+  <div id="update-banner" class="update-banner" role="status" hidden>
+    <span>È disponibile <b>Zcopier <span id="upd-banner-ver"></span></b>.</span>
+    <button type="button" class="primary" id="upd-banner-install">Installa</button>
+    <button type="button" id="upd-banner-notes">Novità</button>
+    <button type="button" class="ib" id="upd-banner-close" title="Più tardi" aria-label="Più tardi">✕</button>
+  </div>
   <!-- Compact view: whole queue, current job, collapsible list of the rest -->
   <section id="mini" class="mini" aria-label="Vista compatta">
     <div class="mini-head">
@@ -148,6 +155,13 @@
       </div>
       <label class="check"><input type="checkbox" id="set-default"> Usa Zcopier al posto di Windows per copiare e spostare (trascinamento normale e Ctrl+V in Esplora risorse)</label>
       <p class="muted small">Per usare Windows una volta, trascina col tasto destro e scegli le voci di Windows. Serve l'integrazione attiva.</p>
+      <h3>Aggiornamenti</h3>
+      <p class="muted">Versione installata: <span id="upd-current"></span>. <span id="upd-status"></span></p>
+      <div class="row">
+        <button type="button" id="upd-check">Cerca aggiornamenti</button>
+        <button type="button" class="primary" id="upd-install" hidden>Installa</button>
+      </div>
+      <label class="check"><input type="checkbox" id="set-updates"> Cerca aggiornamenti all'avvio</label>
       <div class="row end">
         <button type="submit" class="primary">Chiudi</button>
       </div>
@@ -172,6 +186,18 @@
         <button value="rename">Tieni entrambi</button>
         <button value="overwrite-if-newer">Sostituisci se più recente</button>
         <button value="overwrite" class="primary">Sostituisci</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Install an update while transfers are running -->
+  <dialog id="dlg-update-busy">
+    <form method="dialog">
+      <h2>Ci sono trasferimenti in corso</h2>
+      <p>Per installare l'aggiornamento Zcopier si chiude: i job in corso vengono interrotti e quelli in coda non partono.</p>
+      <div class="row end">
+        <button value="stay" class="primary">Installa più tardi</button>
+        <button value="install" class="danger">Interrompi e installa</button>
       </div>
     </form>
   </dialog>

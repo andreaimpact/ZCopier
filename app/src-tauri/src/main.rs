@@ -5,6 +5,7 @@ mod chart;
 mod shell;
 #[cfg(windows)]
 mod thumb;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -31,11 +32,13 @@ struct Settings {
     parallel_by_disk: bool,
     /// The small window: whole-queue bar, current job, collapsible queue.
     compact: bool,
+    /// Look for a new Zcopier release when the app starts.
+    check_updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, check_updates: true }
     }
 }
 
@@ -375,6 +378,31 @@ fn set_autostart(enabled: bool) -> CmdResult<bool> {
 }
 
 #[tauri::command]
+fn app_version() -> &'static str {
+    update::current_version()
+}
+
+#[tauri::command]
+async fn check_update() -> CmdResult<update::UpdateInfo> {
+    tauri::async_runtime::spawn_blocking(update::check).await.map_err(|e| e.to_string())?
+}
+
+/// Downloads and starts the installer of the new version, then quits.
+/// With transfers in progress it answers "busy" unless `force` is set.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, url: String, name: String, force: bool) -> CmdResult<()> {
+    if !force && app.state::<AppState>().queue.has_pending_work() {
+        return Err("busy".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || update::download_and_start(&url, &name))
+        .await
+        .map_err(|e| e.to_string())??;
+    app.state::<AppState>().queue.shutdown();
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
 fn quit(app: tauri::AppHandle) {
     app.state::<AppState>().queue.shutdown();
     app.exit(0);
@@ -660,6 +688,9 @@ fn main() {
             set_compact_window,
             get_default_handler,
             set_default_handler,
+            app_version,
+            check_update,
+            install_update,
             quit,
         ])
         .run(tauri::generate_context!())
