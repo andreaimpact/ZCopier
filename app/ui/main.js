@@ -26,6 +26,30 @@ const STATUS_LABEL = {
   cancelled: t("Cancelled"),
 };
 
+// ------------------------------------------------------------ theme
+
+// "auto" follows Windows' app mode; the choice is cached locally so the page
+// starts in the right colors before the settings arrive from the backend.
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+let themeSetting = (() => {
+  try { return localStorage.getItem("zcopier-theme") || "auto"; } catch { return "auto"; }
+})();
+const urlTheme = new URLSearchParams(location.search).get("theme"); // browser preview
+if (!tauri && urlTheme) themeSetting = urlTheme;
+
+function applyTheme(setting) {
+  themeSetting = setting || "auto";
+  const dark = themeSetting === "dark" || (themeSetting === "auto" && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  try { localStorage.setItem("zcopier-theme", themeSetting); } catch {}
+  if (tauri && tauri.window) {
+    // Title bar colors: null lets Windows decide.
+    tauri.window.getCurrentWindow().setTheme(themeSetting === "auto" ? null : themeSetting).catch(() => {});
+  }
+}
+darkQuery.addEventListener("change", () => applyTheme(themeSetting));
+applyTheme(themeSetting);
+
 let queue = { jobs: [], paused: false, overall: null };
 let dragId = null;
 
@@ -630,6 +654,7 @@ $("#btn-settings").onclick = async () => {
   $("#set-default").checked = await invoke("get_default_handler");
   $("#set-updates").checked = s.checkUpdates !== false;
   $("#set-language").value = s.language || "auto";
+  $("#set-theme").value = s.theme || "auto";
   showUpdateStatus();
   $("#dlg-settings").showModal();
   showShellStatus();
@@ -645,6 +670,7 @@ async function saveSettings(e) {
       parallelByDisk: $("#set-by-disk").checked,
       checkUpdates: $("#set-updates").checked,
       language: $("#set-language").value,
+      theme: $("#set-theme").value,
     });
   }
   try {
@@ -658,6 +684,10 @@ $("#set-parallel").onchange = saveSettings;
 $("#set-tray").onchange = saveSettings;
 $("#set-by-disk").onchange = saveSettings;
 $("#set-updates").onchange = saveSettings;
+$("#set-theme").onchange = (e) => {
+  applyTheme(e.target.value);
+  saveSettings(e);
+};
 $("#set-language").onchange = async (e) => {
   await saveSettings(e);
   location.reload(); // texts are translated once, when the page loads
@@ -778,6 +808,7 @@ if (tauri) {
 refresh();
 invoke("get_settings").then((s) => {
   settingsCache = s;
+  if (!(!tauri && urlTheme)) applyTheme(s.theme);
   if (s.compact) setCompact(true, false);
   if (s.checkUpdates !== false) setTimeout(() => checkUpdate(false), 8000);
 });
@@ -796,7 +827,7 @@ function fakeInvoke(cmd) {
     });
   }
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, checkUpdates: true, language: "auto" });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, checkUpdates: true, language: "auto", theme: "auto" });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "app_version") return Promise.resolve("0.1.0");
   if (cmd === "check_update") return Promise.resolve({ current: "0.1.0", latest: "0.2.0", available: true, notes: "", pageUrl: "", installerUrl: "https://x", installerName: "Zcopier_0.2.0_x64-setup.exe" });
