@@ -53,6 +53,9 @@ jobs:
           labels: |
             bettercopy
             ${{ steps.sync.outputs.engine_changed == 'true' && 'engine-port-needed' || '' }}
+          # Assign and request review from the repository owner, so GitHub notifies them.
+          assignees: ${{ github.repository_owner }}
+          reviewers: ${{ github.repository_owner }}
           add-paths: |
             crates/zcopier_core/Cargo.toml
             Cargo.lock

@@ -25,7 +25,7 @@ Il workflow [`bettercopy-sync.yml`](.github/workflows/bettercopy-sync.yml) gira 
 
 1. controlla se a monte ci sono commit nuovi in `better_copy_core/` (i commit solo di README o benchmark non contano);
 2. se ci sono, aggiorna la revisione e `Cargo.lock` e apre (o aggiorna) la PR dal branch `bettercopy/update`,
-   con l'elenco dei commit, i file cambiati e, se `engine.rs` è cambiato, il suo diff e l'etichetta `engine-port-needed`;
+   assegnata a te con richiesta di revisione (quindi arriva la notifica di GitHub), con l'elenco dei commit, i file cambiati e, se `engine.rs` è cambiato, il suo diff e l'etichetta `engine-port-needed`;
 3. avvia la CI Windows su quel branch: build, test del motore su NTFS, test COM della DLL, installer.
 
 Se la CI è verde e non c'è `engine-port-needed`, la PR si può unire così com'è.
