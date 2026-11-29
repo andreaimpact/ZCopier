@@ -5179,7 +5179,7 @@ dependencies = [
 
 [[package]]
 name = "zcopier"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5193,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "zcopier_core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "better_copy_core",
  "serde",
@@ -5202,7 +5202,7 @@ dependencies = [
 
 [[package]]
 name = "zcopier_shell"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows 0.58.0",
  "windows-core 0.58.0",

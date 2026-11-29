@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-29
+
 - Added: dark theme with a mint accent; Settings → Theme picks Automatic (follows Windows), Light or Dark.
 
 ## [0.1.0] - 2026-11-29
