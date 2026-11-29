@@ -16,6 +16,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Power",
     "Win32_System_DataExchange",
     "Win32_Security",
+    "Win32_Globalization",
 ] }
 # Upstream BetterCopy engine (MIT). Storage profiler and directory walker are used as is.
 # The revision is bumped by .github/workflows/bettercopy-sync.yml; see UPSTREAM.md.

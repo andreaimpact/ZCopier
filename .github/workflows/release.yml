@@ -1,16 +1,19 @@
 name: Release
 
-# Publishes a Zcopier release (installer + portable zip) that the app finds with
-# "Cerca aggiornamenti". Runs by hand (Actions -> Release -> Run workflow) and,
-# with the next patch version, when a BetterCopy update pull request is merged.
+# Publishes a Zcopier release (installer + portable zip) that installed apps find
+# with "Check for updates". See RELEASING.md for the versioning policy.
+#
+# Starts by hand (Actions -> Release -> Run workflow) or when a pull request
+# labelled release:patch, release:minor or release:major is merged into main.
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Versione, per esempio 0.2.0 (vuoto: la patch successiva)"
-        required: false
-        default: ""
+      bump:
+        description: "Which part of the version to bump"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
   pull_request:
     types: [closed]
     branches: [main]
@@ -26,7 +29,10 @@ jobs:
   release:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'bettercopy/update')
+      (github.event.pull_request.merged == true &&
+       (contains(github.event.pull_request.labels.*.name, 'release:patch') ||
+        contains(github.event.pull_request.labels.*.name, 'release:minor') ||
+        contains(github.event.pull_request.labels.*.name, 'release:major')))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,36 +45,58 @@ jobs:
       - name: Choose the version
         id: ver
         shell: pwsh
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          $conf = Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          $current = [version]$conf.version
-          $wanted = "${{ inputs.version }}".Trim().TrimStart('v')
-          if ($wanted) {
-            $next = [version]$wanted
-          } else {
-            $next = [version]::new($current.Major, $current.Minor, $current.Build + 1)
+          $bump = $env:INPUT_BUMP
+          if (-not $bump) {
+            $labels = $env:LABELS | ConvertFrom-Json
+            $bump = if ($labels -contains 'release:major') { 'major' } elseif ($labels -contains 'release:minor') { 'minor' } else { 'patch' }
           }
-          if ($next -le $current) {
-            # A release of the current version does not exist yet: publish it as is.
-            if ($next -ne $current -or (git tag --list "v$current")) { throw "La versione $next non è successiva a $current" }
+          $conf = Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $cur = [version]$conf.version
+          if (-not (git tag --list "v$cur")) {
+            # The current version has never been released (first release): publish it as is.
+            $next = $cur
+          } else {
+            $next = switch ($bump) {
+              'major' { [version]::new($cur.Major + 1, 0, 0) }
+              'minor' { [version]::new($cur.Major, $cur.Minor + 1, 0) }
+              default { [version]::new($cur.Major, $cur.Minor, $cur.Build + 1) }
+            }
           }
           $v = "$($next.Major).$($next.Minor).$($next.Build)"
-          if (git tag --list "v$v") { throw "Il tag v$v esiste già" }
+          if (git tag --list "v$v") { throw "Tag v$v already exists" }
           "version=$v" >> $env:GITHUB_OUTPUT
-          Write-Host "Versione: $current -> $v"
+          Write-Host "Version: $cur -> $v ($bump)"
 
-      - name: Write the version into the project
+      - name: Write the version and the changelog
         shell: pwsh
         env:
           V: ${{ steps.ver.outputs.version }}
         run: |
           $c = Get-Content Cargo.toml -Raw
-          $c = $c -replace '(?m)(\[workspace\.package\][^\[]*?version\s*=\s*")[^"]*(")', "`${1}$env:V`${2}"
+          $c = $c -replace '(?ms)(\[workspace\.package\].*?^version\s*=\s*")[^"]*(")', "`${1}$env:V`${2}"
           Set-Content Cargo.toml $c -NoNewline
           $t = Get-Content app/src-tauri/tauri.conf.json -Raw
           $t = $t -replace '("version"\s*:\s*")[^"]*(")', "`${1}$env:V`${2}"
           Set-Content app/src-tauri/tauri.conf.json $t -NoNewline
           cargo update --workspace
+
+          # [Unreleased] becomes this version; its lines are the release notes.
+          $log = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($log, '(?ms)^## \[Unreleased\]\s*\r?\n(.*?)(?=^## \[|\z)')
+          if (-not $m.Success) { throw "CHANGELOG.md has no [Unreleased] section" }
+          $notes = $m.Groups[1].Value.Trim()
+          if (-not $notes) { $notes = "- Maintenance release." }
+          $date = Get-Date -Format 'yyyy-MM-dd'
+          $section = "## [Unreleased]`n`n## [$env:V] - $date`n`n$notes`n`n"
+          $log = $log.Substring(0, $m.Index) + $section + $log.Substring($m.Index + $m.Length)
+          Set-Content CHANGELOG.md $log -NoNewline
+          $rev = (Select-String -Path crates/zcopier_core/Cargo.toml -Pattern 'rev = "([0-9a-f]{40})"').Matches[0].Groups[1].Value
+          $notes += "`n`nBetterCopy engine: [``$($rev.Substring(0,7))``](https://github.com/articulite/BetterCopy/commit/$rev)"
+          Set-Content "$env:RUNNER_TEMP/notes.md" $notes
           git diff --stat
 
       - name: Test
@@ -94,8 +122,7 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item target/release/zcopier.exe, target/release/zcopier_shell.dll $out
           Copy-Item scripts/install.ps1, scripts/uninstall.ps1 $out
-          Copy-Item README.md $out/LEGGIMI.md
-          Copy-Item LICENSE, LICENSE-BetterCopy $out
+          Copy-Item README.md, CHANGELOG.md, LICENSE, LICENSE-BetterCopy $out
           Compress-Archive -Path "$out/*" -DestinationPath "dist/Zcopier-portable-$env:V.zip"
 
       - name: Commit, tag and publish
@@ -106,13 +133,10 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.toml Cargo.lock app/src-tauri/tauri.conf.json
-          git diff --cached --quiet
-          if ($LASTEXITCODE -ne 0) { git commit -m "Zcopier $env:V" }
+          git add Cargo.toml Cargo.lock app/src-tauri/tauri.conf.json CHANGELOG.md
+          git commit -m "Release $env:V"
           git tag "v$env:V"
           git push origin HEAD:main "v$env:V"
-          $rev = (Select-String -Path crates/zcopier_core/Cargo.toml -Pattern 'rev = "([0-9a-f]{40})"').Matches[0].Groups[1].Value
-          $notes = "Motore BetterCopy: [``$($rev.Substring(0,7))``](https://github.com/articulite/BetterCopy/commit/$rev)"
           $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           gh release create "v$env:V" $setup.FullName "dist/Zcopier-portable-$env:V.zip" `
-            --title "Zcopier $env:V" --notes "$notes" --generate-notes
+            --title "Zcopier $env:V" --notes-file "$env:RUNNER_TEMP/notes.md"

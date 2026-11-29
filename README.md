@@ -1,119 +1,120 @@
 # Zcopier
 
-Gestore di copia e spostamento file per Windows, con una **coda di job modificabile**
-e l'integrazione in **Esplora risorse** (menu del tasto destro e trascinamento col tasto destro).
+A file copy and move manager for Windows with an **editable job queue** and
+**File Explorer integration** (right-click menu and right-button drag and drop).
 
-Il motore di copia parte da [BetterCopy](https://github.com/articulite/BetterCopy) (MIT):
-copia in parallelo con concorrenza regolata in automatico sul tipo di disco
-(NVMe/SSD, HDD, USB, rete).
+The copy engine builds on [BetterCopy](https://github.com/articulite/BetterCopy) (MIT):
+parallel copying with concurrency tuned automatically to the kind of drive
+(NVMe/SSD, HDD, USB, network). Zcopier follows BetterCopy as it evolves, see
+[Keeping up with BetterCopy](#keeping-up-with-bettercopy).
 
-## Cosa fa
+The interface is in English and Italian: it follows the Windows display language,
+or the choice in ⚙ Settings → Language. The File Explorer entries follow the same setting.
 
-- **Coda di job**: ogni copia o spostamento diventa un job. Puoi riordinarli trascinandoli
-  (o con le frecce), mettere in pausa e riprendere, trattenere un job in coda, annullarlo,
-  toglierlo dalla lista, riprovarlo se è fallito e aggiungerne di nuovi.
-  Un job in pausa libera il posto, quindi parte il successivo.
-- **Pausa vera**: la pausa ferma il trasferimento anche a metà file, senza perdere quanto già scritto.
-- **File già esistenti**: di serie Zcopier **chiede cosa fare** (con dimensioni e date dei due file
-  e "fai lo stesso per tutti"). Per ogni job puoi invece scegliere una regola fissa: tenere entrambi
-  (rinomina in `nome (2).ext`), saltare, sovrascrivere sempre o solo se l'origine è più recente.
-- **Spostamenti istantanei** sullo stesso volume (rinomina l'intera cartella quando possibile).
-  Tra volumi diversi copia, verifica la dimensione e solo dopo cancella l'origine.
-- **Avanzamento**: per ogni job due barre (job e file corrente), file, byte, velocità,
-  tempo trascorso e rimanente, errori per file. In alto una barra per **tutta la coda**
-  con tempo trascorso e rimanente complessivi; la stessa barra sul pulsante della barra delle applicazioni.
-- **Vista compatta**: il pulsante **Compatta** riduce la finestra a due barre, totale della coda e job in corso,
-  con pulsanti a icona e la coda dei job rimanenti (chiusa di default, si apre con un clic).
-  La scelta resta salvata.
-- **Dischi in parallelo** (opzione): i job su dischi diversi da quelli già in uso partono subito,
-  senza aspettare il loro turno.
-- **Più destinazioni**: nel nuovo job (e in "Copia con Zcopier…" da Esplora risorse) puoi scegliere
-  più cartelle: Zcopier crea un job per destinazione e li esegue in parallelo.
-- **Mini grafico della velocità**: mentre copia, passando il mouse sul pulsante di Zcopier
-  nella barra delle applicazioni l'anteprima mostra il grafico velocità/avanzamento con
-  percentuale, velocità e tempo rimanente.
-- **Area di notifica**: chiudendo la finestra Zcopier resta nell'area di notifica (opzione),
-  con menu Apri / Pausa coda / Esci e avanzamento nel tooltip. Opzione per avviarlo con Windows.
+## Features
 
-- **Aggiornamenti**: all'avvio (opzione) e da ⚙ Impostazioni → *Cerca aggiornamenti* Zcopier controlla
-  le release su GitHub; se c'è una versione nuova compare un avviso con **Installa**, che scarica
-  l'installer, chiude Zcopier e lo avvia.
+- **Job queue**: every copy or move becomes a job. Reorder jobs by dragging them
+  (or with the arrows), pause and resume, hold a job in the queue, cancel it,
+  remove it from the list, retry it if it failed, and add new ones.
+  A paused job frees its slot, so the next one starts.
+- **Real pause**: pausing stops the transfer even in the middle of a file, without losing what was written.
+- **Existing files**: by default Zcopier **asks what to do** (showing size and date of both files,
+  with "do the same for all"). Each job can use a fixed rule instead: keep both
+  (rename to `name (2).ext`), skip, always overwrite, or overwrite only if the source is newer.
+- **Instant moves** on the same volume (renames the whole folder when possible).
+  Across volumes it copies, checks the size, and only then deletes the source.
+- **Progress**: two bars per job (job and current file), files, bytes, speed,
+  elapsed and remaining time, per-file errors. At the top a bar for the **whole queue**
+  with overall elapsed and remaining time; the same bar on the taskbar button.
+- **Compact view**: two bars, queue total and current job,
+  icon buttons and the rest of the queue (collapsed by default). The choice is remembered.
+- **Parallel disks** (option): jobs on disks not used by running jobs start right away.
+- **Multiple destinations**: a new job (and "Copy with Zcopier…" in Explorer) can target
+  several folders; Zcopier creates one job per destination and runs them in parallel.
+- **Speed mini chart**: while copying, the taskbar thumbnail shows a speed/progress chart
+  with percentage, speed and remaining time.
+- **Notification area**: closing the window keeps Zcopier in the notification area (option),
+  with Open / Pause queue / Exit and progress in the tooltip. Option to start with Windows.
+- **Updates**: at startup (option, on by default) and from ⚙ Settings → **Check for updates**,
+  Zcopier checks the GitHub releases; when a newer version exists a banner offers to install it:
+  it downloads the installer, closes Zcopier and starts it.
 
-## Integrazione con Esplora risorse
+## File Explorer integration
 
-Le voci dirette (**… con Zcopier**) avviano il job subito, anche se un altro è in corso.
-Nel sottomenu **Zcopier** trovi le stesse azioni **in fondo alla coda** (aspettano il loro turno)
-o **in cima alla coda** (partono appena si libera un posto), sia per la copia sia per lo spostamento.
+The direct entries ("… with Zcopier") start the job immediately, even if another one is running.
+The **Zcopier** submenu has the same actions **at the end of the queue** (they wait their turn)
+or **at the top of the queue** (they start as soon as a slot is free), for both copy and move.
 
-| Dove | Voci |
+| Where | Entries |
 | --- | --- |
-| Tasto destro su file, cartelle, unità | **Copia con Zcopier…**, **Sposta con Zcopier…** (scegli la cartella di destinazione), sottomenu **Zcopier** con le versioni in fondo / in cima alla coda |
-| Tasto destro su una cartella, dopo Ctrl+C o Ctrl+X | nel sottomenu **Zcopier**: incolla qui dentro (subito, in fondo, in cima) |
-| Tasto destro sullo sfondo di una cartella, dopo Ctrl+C o Ctrl+X | **Incolla con Zcopier**, sottomenu **Zcopier** con incolla in fondo / in cima alla coda (spostano se avevi fatto Ctrl+X) |
-| Trascinamento col **tasto destro**, al rilascio | **Copia qui con Zcopier**, **Sposta qui con Zcopier**, sottomenu **Zcopier, in fondo alla coda** e **Zcopier, in cima alla coda** |
+| Right-click on files, folders, drives | **Copy with Zcopier…**, **Move with Zcopier…** (pick the destination), **Zcopier** submenu with end/top of queue variants |
+| Right-click on a folder after Ctrl+C or Ctrl+X | in the **Zcopier** submenu: paste into it (now, end, top) |
+| Right-click on a folder background after Ctrl+C or Ctrl+X | **Paste with Zcopier**, **Zcopier** submenu with paste at end / top of queue (moves after Ctrl+X) |
+| **Right-button** drag, on drop | **Copy here with Zcopier**, **Move here with Zcopier**, submenus **Zcopier, end of queue** and **Zcopier, top of queue** |
 
-**Al posto di Windows** (⚙ Impostazioni → Esplora risorse → *Usa Zcopier al posto di Windows*):
-il normale trascinamento col tasto sinistro e Ctrl+V passano da Zcopier, con le stesse regole
-di Esplora risorse (stessa unità = sposta, unità diversa = copia, Ctrl forza la copia, Maiusc lo
-spostamento). Alt (collegamento) e i trascinamenti da percorsi non su disco restano a Windows.
+**Instead of Windows** (⚙ Settings → File Explorer → *Use Zcopier instead of Windows*):
+normal left-button drag and Ctrl+V go through Zcopier, with Explorer's rules
+(same drive = move, other drive = copy, Ctrl forces copy, Shift forces move).
+Alt (link) and drags from non-file locations stay with Windows.
 
-L'estensione è registrata solo per l'utente corrente (HKCU), senza permessi di amministratore,
-e non esegue copie dentro Esplora risorse: passa il lavoro a `zcopier.exe`, che lo aggiunge alla coda
-dell'istanza già aperta. Su Windows 11 le voci sono nel menu classico, sotto **Mostra altre opzioni**.
+The extension is registered for the current user only (HKCU), without admin rights,
+and never copies inside Explorer: it hands the work to `zcopier.exe`, which adds it to the
+queue of the running instance. On Windows 11 the entries are in the classic menu, under
+**Show more options**.
 
-## Installazione e prova
+## Install
 
-Ogni push compila Zcopier su GitHub Actions (Windows) e pubblica due artifact:
+Download the installer from the [latest release](https://github.com/andreaimpact/zcopier/releases/latest)
+(`Zcopier_<version>_x64-setup.exe`, per-user, registers the Explorer extension) or the portable zip
+(`zcopier.exe`, `zcopier_shell.dll` and `install.ps1` / `uninstall.ps1` to turn the integration on or off).
+The integration can also be toggled from the app: ⚙ Settings → File Explorer.
 
-- **Zcopier-installer**: installer NSIS per l'utente corrente, che registra anche l'estensione.
-- **Zcopier-portable**: cartella con `zcopier.exe`, `zcopier_shell.dll` e gli script
-  `install.ps1` / `uninstall.ps1` per attivare o disattivare l'integrazione.
+Every push also builds Zcopier on GitHub Actions (Windows) and uploads the same two packages as artifacts.
 
-L'integrazione si può attivare e disattivare anche dall'app: **⚙ Impostazioni → Esplora risorse**.
-
-Riga di comando:
+Command line:
 
 ```text
-zcopier.exe copy [--conflict ask|rename|skip|overwrite|overwrite-if-newer] [--top|--now] <sorgenti...> <destinazione>
-zcopier.exe move [--ask-dest] [--top|--now] <sorgenti...>
-zcopier.exe --minimized          (avvio ridotto, usato dall'avvio automatico)
+zcopier.exe copy [--conflict ask|rename|skip|overwrite|overwrite-if-newer] [--top|--now] <sources...> <destination>
+zcopier.exe move [--ask-dest] [--top|--now] <sources...>
+zcopier.exe --minimized          (start minimized, used by "start with Windows")
 zcopier.exe --job <file.zcj>
 ```
 
-## Struttura
+## Repository layout
 
 ```text
-crates/zcopier_core   motore di copia (su BetterCopy), coda dei job, formato dei job file
-crates/zcopier_shell  DLL COM per Esplora risorse (IShellExtInit + IContextMenu)
-app/                  app Tauri 2: finestra della coda (app/ui) e backend (app/src-tauri)
+crates/zcopier_core   copy engine (on top of BetterCopy), job queue, job file format
+crates/zcopier_shell  COM DLL for File Explorer (IShellExtInit + IContextMenu)
+app/                  Tauri 2 app: queue window (app/ui) and backend (app/src-tauri)
 ```
 
-Compilare su Windows (servono Rust stable e i C++ Build Tools di Visual Studio):
+Build on Windows (needs stable Rust and the Visual Studio C++ Build Tools):
 
 ```powershell
 cargo test --workspace
-cargo build --release --workspace   # target\release\zcopier.exe e zcopier_shell.dll
+cargo build --release --workspace   # target\release\zcopier.exe and zcopier_shell.dll
 ```
 
-## Allineamento con BetterCopy
+## Keeping up with BetterCopy
 
-Profiler dei dischi e scansione dei file arrivano direttamente da BetterCopy come dipendenza Cargo
-fissata a un commit; il motore di copia vero e proprio è la versione di Zcopier (con pausa e conflitti).
-Ogni giorno un workflow controlla BetterCopy e, se il motore è cambiato, apre una PR di aggiornamento
-con l'elenco delle modifiche e la CI Windows. Quando la PR viene unita parte da sola una nuova release
-(versione patch successiva), che l'app trova con *Cerca aggiornamenti*. Dettagli in [UPSTREAM.md](UPSTREAM.md).
+The disk profiler and the file walker come straight from BetterCopy as a Cargo dependency
+pinned to a commit; the copy engine itself is Zcopier's own version (pause, conflict rules, queue).
+A daily workflow checks BetterCopy and, when the engine changed, opens an update pull request
+with the list of changes and runs the Windows CI on it. Merging it publishes a new patch release,
+which installed apps find with **Check for updates**. Details in [UPSTREAM.md](UPSTREAM.md).
 
-Una release si pubblica anche a mano: *Actions → Release → Run workflow*, con la versione voluta
-(vuoto = patch successiva). Il workflow aggiorna la versione nel progetto, compila, crea il tag
-e pubblica installer e zip portabile.
+## Versioning and releases
 
-## Note
+Zcopier follows [Semantic Versioning](https://semver.org/) and keeps a [changelog](CHANGELOG.md).
+See [RELEASING.md](RELEASING.md) for the policy and how a release is published.
 
-- Per aggiornare o cancellare `zcopier_shell.dll` dopo averla usata, riavvia Esplora risorse:
-  Windows la tiene caricata finché il processo è vivo.
-- Le voci nel menu moderno di Windows 11 (non solo in "Mostra altre opzioni") richiedono
-  un pacchetto MSIX firmato e sono previste per una versione successiva.
+## Notes
 
-## Licenza
+- To update or delete `zcopier_shell.dll` after it has been used, restart Explorer:
+  Windows keeps it loaded as long as the process is alive.
+- Entries in the modern Windows 11 menu (not only under "Show more options") need a signed
+  MSIX package and are planned for a later version.
 
-MIT. Il motore deriva da BetterCopy, © BetterCopy Contributors, MIT (vedi `LICENSE-BetterCopy`).
+## License
+
+MIT. The engine derives from BetterCopy, © BetterCopy Contributors, MIT (see `LICENSE-BetterCopy`).

@@ -17,6 +17,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+use zcopier_core::i18n::{self, tr};
 use zcopier_core::jobfile::{parse_args, JobRequest};
 use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobKind, JobSpec, JobStatus, Position, QueueView};
 use zcopier_core::queue::{Executor, Queue};
@@ -34,11 +35,13 @@ struct Settings {
     compact: bool,
     /// Look for a new Zcopier release when the app starts.
     check_updates: bool,
+    /// Interface language: "auto" (Windows display language), "en" or "it".
+    language: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, check_updates: true }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, check_updates: true, language: "auto".into() }
     }
 }
 
@@ -75,7 +78,7 @@ fn make_executor() -> impl Executor {
             _p: &zcopier_core::model::LiveProgress,
         ) -> zcopier_core::model::JobOutcome {
             zcopier_core::model::JobOutcome {
-                failures: vec![(spec.dest.clone(), "il motore di copia funziona solo su Windows".into())],
+                failures: vec![(spec.dest.clone(), "the copy engine works only on Windows".into())],
                 cancelled: false,
             }
         }
@@ -130,8 +133,8 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
                 let app = app.clone();
                 thread::spawn(move || {
                     let title = match req.kind {
-                        JobKind::Copy => "Copia in... (Zcopier, puoi scegliere più cartelle)",
-                        JobKind::Move => "Sposta in... (Zcopier)",
+                        JobKind::Copy => tr("Copy to... (Zcopier, you can pick several folders)", "Copia in... (Zcopier, puoi scegliere più cartelle)"),
+                        JobKind::Move => tr("Move to... (Zcopier)", "Sposta in... (Zcopier)"),
                     };
                     let mut dialog = app.dialog().file().set_title(title);
                     if window_visible(&app) {
@@ -193,7 +196,7 @@ fn add_job(
     position: Option<Position>,
 ) -> CmdResult<Vec<u64>> {
     if sources.is_empty() {
-        return Err("Scegli almeno un file o una cartella da copiare.".into());
+        return Err(tr("Pick at least one file or folder to copy.", "Scegli almeno un file o una cartella da copiare.").into());
     }
     let mut targets: Vec<PathBuf> = Vec::new();
     for d in dests.iter().map(|d| d.trim()).filter(|d| !d.is_empty()) {
@@ -203,10 +206,10 @@ fn add_job(
         }
     }
     if targets.is_empty() {
-        return Err("Scegli la cartella di destinazione.".into());
+        return Err(tr("Pick the destination folder.", "Scegli la cartella di destinazione.").into());
     }
     if kind == JobKind::Move && targets.len() > 1 {
-        return Err("Uno spostamento va in una sola destinazione. Per più destinazioni usa Copia.".into());
+        return Err(tr("A move goes to one destination only. Use Copy for several destinations.", "Uno spostamento va in una sola destinazione. Per più destinazioni usa Copia.").into());
     }
     let spec = JobSpec {
         kind,
@@ -303,6 +306,8 @@ fn set_compact_window(window: tauri::WebviewWindow, state: tauri::State<AppState
 fn set_settings(state: tauri::State<AppState>, settings: Settings) -> CmdResult<()> {
     state.queue.set_max_parallel(settings.max_parallel);
     state.queue.set_parallel_by_disk(settings.parallel_by_disk);
+    i18n::set(i18n::resolve(&settings.language));
+    shell::set_language(&settings.language);
     if let Ok(mut s) = state.settings.lock() {
         *s = settings.clone();
     }
@@ -311,7 +316,7 @@ fn set_settings(state: tauri::State<AppState>, settings: Settings) -> CmdResult<
             let _ = std::fs::create_dir_all(dir);
         }
         let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-        std::fs::write(path, json).map_err(|e| format!("impossibile salvare le impostazioni: {e}"))?;
+        std::fs::write(path, json).map_err(|e| format!("{}: {e}", tr("could not save the settings", "impossibile salvare le impostazioni")))?;
     }
     Ok(())
 }
@@ -377,6 +382,12 @@ fn set_autostart(enabled: bool) -> CmdResult<bool> {
     Ok(shell::autostart_enabled())
 }
 
+/// The interface language actually in use ("en" or "it").
+#[tauri::command]
+fn get_language() -> &'static str {
+    i18n::code(i18n::get())
+}
+
 #[tauri::command]
 fn app_version() -> &'static str {
     update::current_version()
@@ -427,7 +438,8 @@ fn human_bytes(n: f64) -> String {
         i += 1;
     }
     let s = if v < 10.0 && i > 0 { format!("{v:.1}") } else { format!("{v:.0}") };
-    format!("{} {}", s.replace('.', ","), units[i])
+    let s = if i18n::get() == i18n::Lang::It { s.replace('.', ",") } else { s };
+    format!("{s} {}", units[i])
 }
 
 fn human_time(secs: u64) -> String {
@@ -449,11 +461,15 @@ impl Summary {
             .map(|p| p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(p).to_string())
             .unwrap_or_default();
         let verb = match first.kind {
-            JobKind::Copy => "Copia",
-            JobKind::Move => "Spostamento",
+            JobKind::Copy => tr("Copying", "Copia di"),
+            JobKind::Move => tr("Moving", "Spostamento di"),
         };
         let more = first.sources.len().saturating_sub(1);
-        let mut title = if more > 0 { format!("{verb} di {name} e altri {more}") } else { format!("{verb} di {name}") };
+        let mut title = if more > 0 {
+            format!("{verb} {name} {} {more}", tr("and", "e altri"))
+        } else {
+            format!("{verb} {name}")
+        };
         if active.len() > 1 {
             title.push_str(&format!(" (+{} job)", active.len() - 1));
         }
@@ -461,16 +477,16 @@ impl Summary {
         let speed: f64 = active.iter().map(|j| j.bytes_per_sec).sum();
         let pct = (progress * 100.0).floor() as u64;
         let mut subtitle = if snap.paused || active.iter().all(|j| j.status == JobStatus::Paused) {
-            format!("In pausa · {pct}%")
+            format!("{} · {pct}%", tr("Paused", "In pausa"))
         } else {
             let mut s = format!("{pct}% · {}/s", human_bytes(speed));
             if let Some(eta) = first.eta_secs {
-                s.push_str(&format!(" · mancano {}", human_time(eta)));
+                s.push_str(&format!(" · {} {}", human_time(eta), tr("left", "rimanenti")));
             }
             s
         };
         if waiting > 0 {
-            subtitle.push_str(&format!(" · {waiting} in coda"));
+            subtitle.push_str(&format!(" · {waiting} {}", tr("queued", "in coda")));
         }
         Some(Summary { title, subtitle, progress, speed })
     }
@@ -503,12 +519,14 @@ fn main() {
             let queue = Queue::new(make_executor());
             queue.set_max_parallel(settings.max_parallel);
             queue.set_parallel_by_disk(settings.parallel_by_disk);
+            i18n::set(i18n::resolve(&settings.language));
+            shell::set_language(&settings.language);
             app.manage(AppState { queue: queue.clone(), settings: Mutex::new(settings), settings_path, normal_size: Mutex::new(None) });
 
             // Notification-area icon: click to open, menu to pause or quit.
-            let open_i = MenuItem::with_id(app, "open", "Apri Zcopier", true, None::<&str>)?;
-            let pause_i = MenuItem::with_id(app, "pause", "Pausa coda", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Esci", true, None::<&str>)?;
+            let open_i = MenuItem::with_id(app, "open", tr("Open Zcopier", "Apri Zcopier"), true, None::<&str>)?;
+            let pause_i = MenuItem::with_id(app, "pause", tr("Pause queue", "Pausa coda"), true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", tr("Exit", "Esci"), true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open_i, &pause_i, &sep, &quit_i])?;
             let tray_queue = queue.clone();
@@ -552,6 +570,7 @@ fn main() {
                 let mut last_overall: Option<f64> = None;
                 let mut last_tip = String::new();
                 let mut last_paused = None;
+                let mut last_lang = i18n::get();
                 let mut samples: Vec<chart::Sample> = Vec::new();
                 let mut tick = 0u64;
                 let mut asked = false;
@@ -588,9 +607,15 @@ fn main() {
                     asked = asking;
 
                     let summary = Summary::of(&snap);
-                    if last_paused != Some(snap.paused) {
+                    let lang = i18n::get();
+                    if last_paused != Some(snap.paused) || last_lang != lang {
+                        if last_lang != lang {
+                            let _ = open_i.set_text(tr("Open Zcopier", "Apri Zcopier"));
+                            let _ = quit_i.set_text(tr("Exit", "Esci"));
+                        }
                         last_paused = Some(snap.paused);
-                        let _ = pause_i.set_text(if snap.paused { "Riprendi coda" } else { "Pausa coda" });
+                        last_lang = lang;
+                        let _ = pause_i.set_text(if snap.paused { tr("Resume queue", "Riprendi coda") } else { tr("Pause queue", "Pausa coda") });
                     }
                     let tip = match &summary {
                         Some(s) => format!("Zcopier\n{}\n{}", s.title, s.subtitle),
@@ -689,10 +714,11 @@ fn main() {
             get_default_handler,
             set_default_handler,
             app_version,
+            get_language,
             check_update,
             install_update,
             quit,
         ])
         .run(tauri::generate_context!())
-        .expect("errore all'avvio di Zcopier");
+        .expect("error while starting Zcopier");
 }

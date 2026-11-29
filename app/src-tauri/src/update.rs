@@ -5,6 +5,7 @@
 //! TLS settings and need no extra HTTP stack.
 
 use serde::{Deserialize, Serialize};
+use zcopier_core::i18n::tr;
 
 /// Repository whose releases carry the installer (see .github/workflows/release.yml).
 pub const REPO: &str = "andreaimpact/zcopier";
@@ -60,7 +61,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 fn from_release(json: &str, current: &str) -> Result<UpdateInfo, String> {
-    let rel: Release = serde_json::from_str(json).map_err(|e| format!("risposta di GitHub non valida: {e}"))?;
+    let rel: Release = serde_json::from_str(json).map_err(|e| format!("{}: {e}", tr("invalid answer from GitHub", "risposta di GitHub non valida")))?;
     let installer = rel
         .assets
         .iter()
@@ -84,12 +85,12 @@ fn download(url: &str, to: &std::path::Path) -> Result<(), String> {
     use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
     let _ = std::fs::remove_file(to);
     unsafe { URLDownloadToFileW(None, &HSTRING::from(url), &HSTRING::from(to.as_os_str()), 0, None) }
-        .map_err(|e| format!("download non riuscito ({e})"))
+        .map_err(|e| format!("{} ({e})", tr("download failed", "download non riuscito")))
 }
 
 #[cfg(not(windows))]
 fn download(_url: &str, _to: &std::path::Path) -> Result<(), String> {
-    Err("aggiornamenti disponibili solo su Windows".into())
+    Err("updates are available only on Windows".into())
 }
 
 fn work_dir() -> std::path::PathBuf {
@@ -107,7 +108,7 @@ pub fn check() -> Result<UpdateInfo, String> {
     // The query string keeps the system download cache from answering with an old copy.
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest?t={stamp}");
     let file = work_dir().join("latest.json");
-    download(&url, &file).map_err(|e| format!("Impossibile contattare GitHub: {e}"))?;
+    download(&url, &file).map_err(|e| format!("{}: {e}", tr("Could not reach GitHub", "Impossibile contattare GitHub")))?;
     let json = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&file);
     from_release(&json, current_version())
@@ -118,15 +119,15 @@ pub fn check() -> Result<UpdateInfo, String> {
 pub fn download_and_start(url: &str, name: &str) -> Result<(), String> {
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect();
     if !safe.to_ascii_lowercase().ends_with(".exe") {
-        return Err("l'installer della release non è un .exe".into());
+        return Err(tr("the release installer is not an .exe", "l'installer della release non è un .exe").into());
     }
     let expected = format!("https://github.com/{REPO}/releases/download/").to_ascii_lowercase();
     if !url.to_ascii_lowercase().starts_with(&expected) {
-        return Err("indirizzo dell'installer inatteso".into());
+        return Err(tr("unexpected installer address", "indirizzo dell'installer inatteso").into());
     }
     let path = work_dir().join(safe);
     download(url, &path)?;
-    std::process::Command::new(&path).spawn().map_err(|e| format!("impossibile avviare l'installer: {e}"))?;
+    std::process::Command::new(&path).spawn().map_err(|e| format!("{}: {e}", tr("could not start the installer", "impossibile avviare l'installer")))?;
     Ok(())
 }
 

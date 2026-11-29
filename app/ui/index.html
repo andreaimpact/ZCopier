@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,38 +12,38 @@
       <span class="logo" aria-hidden="true"></span>
       <div>
         <h1>Zcopier</h1>
-        <p id="summary" class="muted">Nessun trasferimento in coda</p>
+        <p id="summary" class="muted">No transfers in the queue</p>
       </div>
     </div>
     <div class="actions">
-      <button id="btn-new" class="primary" title="Aggiungi un nuovo job alla coda">+ Nuovo job</button>
-      <button id="btn-pause-all" title="Mette in pausa tutta la coda">Pausa coda</button>
-      <button id="btn-clear" title="Toglie dalla lista i job conclusi">Pulisci conclusi</button>
-      <button id="btn-compact" title="Mostra i job su una riga con le due barre" aria-pressed="false">Compatta</button>
-      <button id="btn-settings" class="icon" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
+      <button id="btn-new" class="primary" title="Add a new job to the queue">+ New job</button>
+      <button id="btn-pause-all" title="Pause the whole queue">Pause queue</button>
+      <button id="btn-clear" title="Remove finished jobs from the list">Clear finished</button>
+      <button id="btn-compact" title="Show the queue in a small window" aria-pressed="false">Compact</button>
+      <button id="btn-settings" class="icon" title="Settings" aria-label="Settings">&#9881;</button>
     </div>
   </header>
   <!-- A new version is available -->
   <div id="update-banner" class="update-banner" role="status" hidden>
-    <span>È disponibile <b>Zcopier <span id="upd-banner-ver"></span></b>.</span>
-    <button type="button" class="primary" id="upd-banner-install">Installa</button>
-    <button type="button" id="upd-banner-notes">Novità</button>
-    <button type="button" class="ib" id="upd-banner-close" title="Più tardi" aria-label="Più tardi">✕</button>
+    <span data-i18n><b>Zcopier <span id="upd-banner-ver"></span></b> is available.</span>
+    <button type="button" class="primary" id="upd-banner-install">Install</button>
+    <button type="button" id="upd-banner-notes">What's new</button>
+    <button type="button" class="ib" id="upd-banner-close" title="Later" aria-label="Later">✕</button>
   </div>
   <!-- Compact view: whole queue, current job, collapsible list of the rest -->
-  <section id="mini" class="mini" aria-label="Vista compatta">
+  <section id="mini" class="mini" aria-label="Compact view">
     <div class="mini-head">
       <span class="logo small" aria-hidden="true"></span>
       <span class="mini-sum" id="mini-sum"></span>
       <div class="mini-actions">
-        <button class="ib" id="mini-new" data-icon="plus" title="Nuovo job" aria-label="Nuovo job"></button>
-        <button class="ib" id="mini-pause-all" data-icon="pause" title="Pausa coda" aria-label="Pausa coda"></button>
-        <button class="ib" id="mini-expand" data-icon="expand" title="Vista estesa" aria-label="Vista estesa"></button>
-        <button class="ib" id="mini-settings" data-icon="gear" title="Impostazioni" aria-label="Impostazioni"></button>
+        <button class="ib" id="mini-new" data-icon="plus" title="New job" aria-label="New job"></button>
+        <button class="ib" id="mini-pause-all" data-icon="pause" title="Pause queue" aria-label="Pause queue"></button>
+        <button class="ib" id="mini-expand" data-icon="expand" title="Full view" aria-label="Full view"></button>
+        <button class="ib" id="mini-settings" data-icon="gear" title="Settings" aria-label="Settings"></button>
       </div>
     </div>
     <div class="mini-block" id="mini-total">
-      <div class="mini-line"><b>Totale</b><span class="mini-pct" id="mini-total-pct"></span></div>
+      <div class="mini-line"><b>Total</b><span class="mini-pct" id="mini-total-pct"></span></div>
       <div class="progress mini-progress"><div class="fill" id="mini-total-fill"></div></div>
       <div class="mini-meta" id="mini-total-meta"></div>
     </div>
@@ -51,8 +51,8 @@
       <div class="mini-line">
         <span class="mini-job-title" id="mini-job-title"></span>
         <span class="mini-pct" id="mini-job-pct"></span>
-        <button class="ib" id="mini-job-pause" data-icon="pause" title="Pausa" aria-label="Pausa"></button>
-        <button class="ib" id="mini-job-cancel" data-icon="stop" title="Annulla il job" aria-label="Annulla il job"></button>
+        <button class="ib" id="mini-job-pause" data-icon="pause" title="Pause" aria-label="Pause"></button>
+        <button class="ib" id="mini-job-cancel" data-icon="stop" title="Cancel the job" aria-label="Cancel the job"></button>
       </div>
       <div class="progress mini-progress"><div class="fill" id="mini-job-fill"></div></div>
       <div class="mini-meta" id="mini-job-meta"></div>
@@ -63,9 +63,9 @@
     </details>
   </section>
 
-  <section class="qpanel" id="qpanel" hidden aria-label="Avanzamento di tutta la coda">
+  <section class="qpanel" id="qpanel" hidden aria-label="Progress of the whole queue">
     <div class="qhead">
-      <span class="qtitle">Tutta la coda</span>
+      <span class="qtitle">Whole queue</span>
       <span class="qpct" id="q-pct"></span>
     </div>
     <div class="progress qbar"><div class="fill" id="overall-fill"></div></div>
@@ -78,13 +78,13 @@
   </section>
 
   <main>
-    <ol id="jobs" class="jobs" aria-label="Coda dei trasferimenti"></ol>
+    <ol id="jobs" class="jobs" aria-label="Transfer queue"></ol>
     <div id="empty" class="empty">
       <div class="empty-art" aria-hidden="true"></div>
-      <h2>La coda è vuota</h2>
-      <p>Trascina qui file o cartelle, usa <b>+ Nuovo job</b>, oppure in Esplora risorse
-        fai clic destro e scegli <b>Zcopier</b>. Trascinando col tasto destro trovi
-        <b>Accoda a Zcopier</b> e <b>Zcopier, in cima alla coda</b>.</p>
+      <h2>The queue is empty</h2>
+      <p data-i18n>Drop files or folders here, use <b>+ New job</b>, or right-click in File Explorer
+        and pick <b>Zcopier</b>. Dragging with the right button offers <b>Copy here with Zcopier</b>
+        and the <b>Zcopier</b> queue submenus.</p>
     </div>
   </main>
 
@@ -93,39 +93,39 @@
   <!-- New job -->
   <dialog id="dlg-new">
     <form method="dialog" id="form-new">
-      <h2>Nuovo job</h2>
-      <div class="seg" role="radiogroup" aria-label="Operazione">
-        <label><input type="radio" name="kind" value="copy" checked> Copia</label>
-        <label><input type="radio" name="kind" value="move"> Sposta</label>
+      <h2>New job</h2>
+      <div class="seg" role="radiogroup" aria-label="Operation">
+        <label><input type="radio" name="kind" value="copy" checked> Copy</label>
+        <label><input type="radio" name="kind" value="move"> Move</label>
       </div>
-      <label class="field-label">Da copiare</label>
+      <label class="field-label">Items</label>
       <ul id="new-sources" class="sources"></ul>
       <div class="row">
-        <button type="button" id="new-add-files">Aggiungi file…</button>
-        <button type="button" id="new-add-folders">Aggiungi cartelle…</button>
+        <button type="button" id="new-add-files">Add files…</button>
+        <button type="button" id="new-add-folders">Add folders…</button>
       </div>
-      <label class="field-label" for="new-dest">Destinazione</label>
+      <label class="field-label" for="new-dest">Destination</label>
       <div class="row">
-        <input id="new-dest" type="text" placeholder="Cartella di destinazione" spellcheck="false">
-        <button type="button" id="new-pick-dest">Scegli…</button>
+        <input id="new-dest" type="text" placeholder="Destination folder" spellcheck="false">
+        <button type="button" id="new-pick-dest">Browse…</button>
       </div>
       <ul id="new-extra-dests" class="sources"></ul>
       <div class="row">
-        <button type="button" id="new-add-dest" title="Copia gli stessi file anche in altre cartelle">+ Altra destinazione…</button>
-        <span class="muted small-inline">Un job per destinazione, eseguiti in parallelo</span>
+        <button type="button" id="new-add-dest" title="Copy the same files to other folders too">+ Another destination…</button>
+        <span class="muted small-inline">One job per destination, run in parallel</span>
       </div>
-      <label class="field-label" for="new-conflict">Se un file esiste già</label>
+      <label class="field-label" for="new-conflict">If a file already exists</label>
       <select id="new-conflict"></select>
-      <label class="field-label" for="new-position">Quando farlo</label>
+      <label class="field-label" for="new-position">When</label>
       <select id="new-position">
-        <option value="end">In fondo alla coda</option>
-        <option value="top">In cima alla coda (parte appena si libera un posto)</option>
-        <option value="now">Subito, anche se c'è già un job in corso</option>
+        <option value="end">At the end of the queue</option>
+        <option value="top">At the top of the queue (starts as soon as a slot is free)</option>
+        <option value="now">Now, even if another job is running</option>
       </select>
       <p id="new-error" class="error" hidden></p>
       <div class="row end">
-        <button type="button" id="new-cancel">Annulla</button>
-        <button type="submit" class="primary" id="new-ok">Aggiungi alla coda</button>
+        <button type="button" id="new-cancel">Cancel</button>
+        <button type="submit" class="primary" id="new-ok">Add to queue</button>
       </div>
     </form>
   </dialog>
@@ -133,37 +133,43 @@
   <!-- Settings -->
   <dialog id="dlg-settings">
     <form method="dialog" id="form-settings">
-      <h2>Impostazioni</h2>
-      <label class="field-label" for="set-conflict">Regola predefinita se un file esiste già</label>
+      <h2>Settings</h2>
+      <label class="field-label" for="set-language">Language</label>
+      <select id="set-language">
+        <option value="auto">Automatic (Windows language)</option>
+        <option value="en">English</option>
+        <option value="it">Italiano</option>
+      </select>
+      <label class="field-label" for="set-conflict">Default rule when a file already exists</label>
       <select id="set-conflict"></select>
-      <label class="field-label" for="set-parallel">Job eseguiti contemporaneamente</label>
+      <label class="field-label" for="set-parallel">Jobs running at the same time</label>
       <select id="set-parallel">
-        <option value="1">1 (consigliato)</option>
+        <option value="1">1 (recommended)</option>
         <option value="2">2</option>
         <option value="3">3</option>
         <option value="4">4</option>
       </select>
-      <label class="check"><input type="checkbox" id="set-by-disk"> Avvia subito, in parallelo, i job su dischi diversi da quelli già in uso</label>
-      <h3>Avvio e chiusura</h3>
-      <label class="check"><input type="checkbox" id="set-autostart"> Avvia Zcopier con Windows (ridotto nell'area di notifica)</label>
-      <label class="check"><input type="checkbox" id="set-tray"> Chiudendo la finestra, riducila nell'area di notifica invece di uscire</label>
-      <h3>Esplora risorse</h3>
-      <p id="shell-status" class="muted">Verifica in corso…</p>
+      <label class="check"><input type="checkbox" id="set-by-disk"> Start jobs on disks not already in use right away, in parallel</label>
+      <h3>Startup and closing</h3>
+      <label class="check"><input type="checkbox" id="set-autostart"> Start Zcopier with Windows (minimized to the notification area)</label>
+      <label class="check"><input type="checkbox" id="set-tray"> Closing the window keeps Zcopier in the notification area instead of exiting</label>
+      <h3>File Explorer</h3>
+      <p id="shell-status" class="muted">Checking…</p>
       <div class="row">
-        <button type="button" id="shell-install">Attiva integrazione</button>
-        <button type="button" id="shell-remove">Disattiva</button>
+        <button type="button" id="shell-install">Turn on integration</button>
+        <button type="button" id="shell-remove">Turn off</button>
       </div>
-      <label class="check"><input type="checkbox" id="set-default"> Usa Zcopier al posto di Windows per copiare e spostare (trascinamento normale e Ctrl+V in Esplora risorse)</label>
-      <p class="muted small">Per usare Windows una volta, trascina col tasto destro e scegli le voci di Windows. Serve l'integrazione attiva.</p>
-      <h3>Aggiornamenti</h3>
-      <p class="muted">Versione installata: <span id="upd-current"></span>. <span id="upd-status"></span></p>
+      <label class="check"><input type="checkbox" id="set-default"> Use Zcopier instead of Windows to copy and move (normal drag and drop and Ctrl+V in File Explorer)</label>
+      <p class="muted small">To use Windows once, drag with the right button and pick the Windows entries. Needs the integration turned on.</p>
+      <h3>Updates</h3>
+      <p class="muted" data-i18n>Installed version: <span id="upd-current"></span>. <span id="upd-status"></span></p>
       <div class="row">
-        <button type="button" id="upd-check">Cerca aggiornamenti</button>
-        <button type="button" class="primary" id="upd-install" hidden>Installa</button>
+        <button type="button" id="upd-check">Check for updates</button>
+        <button type="button" class="primary" id="upd-install" hidden>Install</button>
       </div>
-      <label class="check"><input type="checkbox" id="set-updates"> Cerca aggiornamenti all'avvio</label>
+      <label class="check"><input type="checkbox" id="set-updates"> Check for updates at startup</label>
       <div class="row end">
-        <button type="submit" class="primary">Chiudi</button>
+        <button type="submit" class="primary">Close</button>
       </div>
     </form>
   </dialog>
@@ -171,21 +177,21 @@
   <!-- A file already exists: ask what to do -->
   <dialog id="dlg-ask">
     <form method="dialog" id="form-ask">
-      <h2>Il file esiste già</h2>
+      <h2>The file already exists</h2>
       <p class="ask-job muted"></p>
-      <p><b class="ask-name"></b> è già presente in <span class="ask-dir"></span>.</p>
+      <p data-i18n><b class="ask-name"></b> is already in <span class="ask-dir"></span>.</p>
       <table class="ask-compare">
-        <tr><th></th><th>Dimensione</th><th>Modificato</th></tr>
-        <tr><td>Nuovo (origine)</td><td class="ask-src-size"></td><td class="ask-src-date"></td></tr>
-        <tr><td>Esistente (destinazione)</td><td class="ask-dest-size"></td><td class="ask-dest-date"></td></tr>
+        <tr><th></th><th>Size</th><th>Modified</th></tr>
+        <tr><td>New (source)</td><td class="ask-src-size"></td><td class="ask-src-date"></td></tr>
+        <tr><td>Existing (destination)</td><td class="ask-dest-size"></td><td class="ask-dest-date"></td></tr>
       </table>
-      <label class="check"><input type="checkbox" id="ask-all"> Fai lo stesso per tutti i file uguali di questo job</label>
+      <label class="check"><input type="checkbox" id="ask-all"> Do the same for all conflicts in this job</label>
       <div class="row end wrap">
-        <button value="cancel-job" class="danger">Annulla il job</button>
-        <button value="skip">Salta</button>
-        <button value="rename">Tieni entrambi</button>
-        <button value="overwrite-if-newer">Sostituisci se più recente</button>
-        <button value="overwrite" class="primary">Sostituisci</button>
+        <button value="cancel-job" class="danger">Cancel the job</button>
+        <button value="skip">Skip</button>
+        <button value="rename">Keep both</button>
+        <button value="overwrite-if-newer">Replace if newer</button>
+        <button value="overwrite" class="primary">Replace</button>
       </div>
     </form>
   </dialog>
@@ -193,11 +199,11 @@
   <!-- Install an update while transfers are running -->
   <dialog id="dlg-update-busy">
     <form method="dialog">
-      <h2>Ci sono trasferimenti in corso</h2>
-      <p>Per installare l'aggiornamento Zcopier si chiude: i job in corso vengono interrotti e quelli in coda non partono.</p>
+      <h2>Transfers are in progress</h2>
+      <p>To install the update Zcopier closes: running jobs are stopped and queued jobs don't start.</p>
       <div class="row end">
-        <button value="stay" class="primary">Installa più tardi</button>
-        <button value="install" class="danger">Interrompi e installa</button>
+        <button value="stay" class="primary">Install later</button>
+        <button value="install" class="danger">Stop and install</button>
       </div>
     </form>
   </dialog>
@@ -205,18 +211,18 @@
   <!-- Close confirmation -->
   <dialog id="dlg-close">
     <form method="dialog">
-      <h2>Ci sono trasferimenti in corso</h2>
-      <p>Se esci da Zcopier adesso, i job in corso vengono interrotti e quelli in coda non partono.</p>
+      <h2>Transfers are in progress</h2>
+      <p>If you exit Zcopier now, running jobs are stopped and queued jobs don't start.</p>
       <div class="row end">
-        <button value="stay" class="primary">Resta aperto</button>
-        <button value="quit" class="danger" id="close-quit">Interrompi ed esci</button>
+        <button value="stay" class="primary">Keep open</button>
+        <button value="quit" class="danger" id="close-quit">Stop and exit</button>
       </div>
     </form>
   </dialog>
 
   <template id="tpl-job">
     <li class="job" draggable="false">
-      <div class="handle" title="Trascina per riordinare" aria-hidden="true" draggable="true">⋮⋮</div>
+      <div class="handle" title="Drag to reorder" aria-hidden="true" draggable="true">⋮⋮</div>
       <div class="body">
         <div class="top">
           <span class="kind"></span>
@@ -225,7 +231,7 @@
         </div>
         <div class="route">
           <span class="arrow">→</span>
-          <a href="#" class="dest" title="Apri la cartella di destinazione"></a>
+          <a href="#" class="dest" title="Open the destination folder"></a>
         </div>
         <div class="bars">
           <div class="bar-row job-row">
@@ -253,20 +259,20 @@
         </details>
       </div>
       <div class="controls">
-        <select class="conflict" title="Se un file esiste già"></select>
+        <select class="conflict" title="If a file already exists"></select>
         <div class="btns">
-          <button class="b-up icon" title="Sposta su">▲</button>
-          <button class="b-down icon" title="Sposta giù">▼</button>
-          <button class="b-pause" title="Pausa">Pausa</button>
-          <button class="b-resume" title="Riprendi">Riprendi</button>
-          <button class="b-retry" title="Rimetti in coda">Riprova</button>
-          <button class="b-cancel" title="Annulla il job">Annulla</button>
-          <button class="b-remove icon" title="Togli dalla lista">✕</button>
+          <button class="b-up icon" title="Move up">▲</button>
+          <button class="b-down icon" title="Move down">▼</button>
+          <button class="b-pause" title="Pause">Pause</button>
+          <button class="b-resume" title="Resume">Resume</button>
+          <button class="b-retry" title="Queue again">Retry</button>
+          <button class="b-cancel" title="Cancel the job">Cancel</button>
+          <button class="b-remove icon" title="Remove from the list">✕</button>
         </div>
       </div>
     </li>
   </template>
 
-  <script src="main.js"></script>
+  <script src="i18n.js"></script>
 </body>
 </html>
