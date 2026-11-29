@@ -79,7 +79,7 @@ zcopier.exe --job <file.zcj>
 ## Struttura
 
 ```text
-crates/zcopier_core   motore di copia (da BetterCopy), coda dei job, formato dei job file
+crates/zcopier_core   motore di copia (su BetterCopy), coda dei job, formato dei job file
 crates/zcopier_shell  DLL COM per Esplora risorse (IShellExtInit + IContextMenu)
 app/                  app Tauri 2: finestra della coda (app/ui) e backend (app/src-tauri)
 ```
@@ -90,6 +90,13 @@ Compilare su Windows (servono Rust stable e i C++ Build Tools di Visual Studio):
 cargo test --workspace
 cargo build --release --workspace   # target\release\zcopier.exe e zcopier_shell.dll
 ```
+
+## Allineamento con BetterCopy
+
+Profiler dei dischi e scansione dei file arrivano direttamente da BetterCopy come dipendenza Cargo
+fissata a un commit; il motore di copia vero e proprio è la versione di Zcopier (con pausa e conflitti).
+Ogni giorno un workflow controlla BetterCopy e, se il motore è cambiato, apre una PR di aggiornamento
+con l'elenco delle modifiche e la CI Windows. Dettagli in [UPSTREAM.md](UPSTREAM.md).
 
 ## Note
 

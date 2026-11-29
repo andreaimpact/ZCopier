@@ -226,6 +226,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "better_copy_core"
+version = "0.1.0"
+source = "git+https://github.com/articulite/BetterCopy?rev=a3e239bb6bbe60b79df93e6e04ad5e113c40934c#a3e239bb6bbe60b79df93e6e04ad5e113c40934c"
+dependencies = [
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5187,6 +5195,7 @@ dependencies = [
 name = "zcopier_core"
 version = "0.1.0"
 dependencies = [
+ "better_copy_core",
  "serde",
  "windows 0.58.0",
 ]

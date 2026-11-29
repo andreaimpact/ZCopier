@@ -6,7 +6,7 @@ pub mod queue;
 
 #[cfg(windows)]
 pub mod engine;
+
+/// Upstream BetterCopy modules, re-exported unchanged.
 #[cfg(windows)]
-pub mod profiler;
-#[cfg(windows)]
-pub mod walker;
+pub use better_copy_core::{profiler, walker};
