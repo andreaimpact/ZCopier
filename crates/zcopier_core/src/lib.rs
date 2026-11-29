@@ -1,5 +1,6 @@
 //! Zcopier core: data model, job files, editable queue and (on Windows) the copy engine.
 
+pub mod i18n;
 pub mod jobfile;
 pub mod model;
 pub mod queue;

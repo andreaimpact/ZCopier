@@ -25,6 +25,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
 
+use crate::i18n::tr;
 use crate::model::*;
 use crate::profiler::{get_volume_path, profile_device};
 use crate::queue::Executor;
@@ -313,7 +314,7 @@ fn fast_move_roots(sources: &[PathBuf], dest: &Path, ctx: &Ctx) -> Vec<PathBuf> 
         }
         // Moving a folder into itself must fail, as Explorer does.
         if target.starts_with(&src_long) {
-            ctx.fail(src, "impossibile spostare una cartella dentro se stessa");
+            ctx.fail(src, tr("cannot move a folder into itself", "impossibile spostare una cartella dentro se stessa"));
             continue;
         }
         ctx.progress.set_current(display_path(&src_long));
@@ -359,7 +360,7 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
     };
 
     if let Err(e) = fs::create_dir_all(&spec.dest) {
-        ctx.fail(&spec.dest, format!("impossibile creare la destinazione: {e}"));
+        ctx.fail(&spec.dest, format!("{}: {e}", tr("cannot create the destination", "impossibile creare la destinazione")));
         return finish(ctx);
     }
 
@@ -379,7 +380,7 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
         Ok(w) => w,
         Err(e) => {
             if !control.is_cancelled() {
-                ctx.fail(&spec.dest, format!("errore durante la scansione: {e}"));
+                ctx.fail(&spec.dest, format!("{}: {e}", tr("error while scanning", "errore durante la scansione")));
             }
             return finish(ctx);
         }
@@ -398,7 +399,7 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
             break;
         }
         if let Err(e) = fs::create_dir_all(&dir.dest_path) {
-            ctx.fail(&dir.src_path, format!("impossibile creare la cartella {}: {e}", display_path(&dir.dest_path)));
+            ctx.fail(&dir.src_path, format!("{} {}: {e}", tr("cannot create the folder", "impossibile creare la cartella"), display_path(&dir.dest_path)));
         }
     }
 
@@ -487,11 +488,11 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
                     if let Err(e) = fs::remove_file(&src) {
                         clear_readonly(&src);
                         if fs::remove_file(&src).is_err() {
-                            ctx.fail(&src, format!("copiato ma non eliminato dall'origine: {e}"));
+                            ctx.fail(&src, format!("{}: {e}", tr("copied but not deleted from the source", "copiato ma non eliminato dall'origine")));
                         }
                     }
                 }
-                _ => ctx.fail(&src, "verifica fallita: il file di destinazione manca o ha dimensione diversa"),
+                _ => ctx.fail(&src, tr("check failed: the destination file is missing or has a different size", "verifica fallita: il file di destinazione manca o ha dimensione diversa")),
             }
         }
         // Deepest folders first; folders that still hold skipped files stay.

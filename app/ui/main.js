@@ -9,21 +9,21 @@ const listen = tauri ? tauri.event.listen : () => Promise.resolve();
 const $ = (sel) => document.querySelector(sel);
 
 const CONFLICTS = [
-  ["ask", "Chiedi cosa fare"],
-  ["rename", "Tieni entrambi (rinomina)"],
-  ["skip", "Salta"],
-  ["overwrite-if-newer", "Sovrascrivi se più recente"],
-  ["overwrite", "Sovrascrivi sempre"],
+  ["ask", t("Ask me")],
+  ["rename", t("Keep both (rename)")],
+  ["skip", t("Skip")],
+  ["overwrite-if-newer", t("Overwrite if newer")],
+  ["overwrite", t("Always overwrite")],
 ];
 
 const STATUS_LABEL = {
-  queued: "In coda",
-  held: "Trattenuto",
-  running: "In corso",
-  paused: "In pausa",
-  done: "Completato",
-  failed: "Con errori",
-  cancelled: "Annullato",
+  queued: t("Queued"),
+  held: t("Held"),
+  running: t("Running"),
+  paused: t("Paused"),
+  done: t("Done"),
+  failed: t("With errors"),
+  cancelled: t("Cancelled"),
 };
 
 let queue = { jobs: [], paused: false, overall: null };
@@ -36,7 +36,7 @@ function fmtBytes(n) {
   const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return `${n.toFixed(n < 10 && i > 0 ? 1 : 0).replace(".", ",")} ${u[i]}`;
+  return `${n.toFixed(n < 10 && i > 0 ? 1 : 0).replace(".", DECIMAL)} ${u[i]}`;
 }
 
 function fmtTime(s) {
@@ -55,7 +55,7 @@ function baseName(p) {
 function jobTitle(job) {
   const first = baseName(job.sources[0] || "");
   const more = job.sources.length - 1;
-  return more > 0 ? `${first} e altri ${more}` : first;
+  return more > 0 ? t("{first} and {n} more", { first, n: more }) : first;
 }
 
 function fillConflictSelect(sel, value) {
@@ -86,19 +86,19 @@ function render() {
 
   const pending = queue.jobs.filter((j) => !["done", "failed", "cancelled"].includes(j.status));
   const active = queue.jobs.filter((j) => j.status === "running");
-  let summary = "Nessun trasferimento in coda";
+  let summary = t("No transfers in the queue");
   if (pending.length) {
     const speed = active.reduce((a, j) => a + j.bytesPerSec, 0);
-    summary = `${pending.length} ${pending.length === 1 ? "job" : "job"} da completare`;
+    summary = pending.length === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending.length });
     if (active.length) summary += ` · ${fmtBytes(speed)}/s`;
-    if (queue.paused) summary += " · coda in pausa";
+    if (queue.paused) summary += ` · ${t("queue paused")}`;
   } else if (queue.jobs.length) {
-    summary = "Tutti i job sono conclusi";
+    summary = t("All jobs have finished");
   }
   $("#summary").textContent = summary;
   renderQueuePanel(pending.length > 0);
   if (document.body.classList.contains("compact")) renderMini();
-  $("#btn-pause-all").textContent = queue.paused ? "Riprendi coda" : "Pausa coda";
+  $("#btn-pause-all").textContent = queue.paused ? t("Resume queue") : t("Pause queue");
   $("#btn-clear").disabled = !queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
 }
 
@@ -119,11 +119,11 @@ function renderQueuePanel(busy) {
   panel.classList.toggle("paused", !!q.paused);
   const p = busy ? (q.overall || 0) * 100 : 100;
   $("#overall-fill").style.width = `${p.toFixed(1)}%`;
-  $("#q-pct").textContent = busy ? fmtPct(p) : "Completata";
-  $("#q-bytes").textContent = busy && q.totalBytes ? `${fmtBytes(q.bytesDone)} di ${fmtBytes(q.totalBytes)}${q.etaPartial ? " finora" : ""}` : "";
+  $("#q-pct").textContent = busy ? fmtPct(p) : t("Complete");
+  $("#q-bytes").textContent = busy && q.totalBytes ? t(q.etaPartial ? "{done} of {total} so far" : "{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }) : "";
   $("#q-speed").textContent = busy && q.bytesPerSec > 0 ? `${fmtBytes(q.bytesPerSec)}/s` : "";
-  $("#q-elapsed").textContent = q.elapsedSecs != null ? `${busy ? "trascorso" : "durata"} ${fmtTime(q.elapsedSecs)}` : "";
-  $("#q-eta").textContent = busy && q.etaSecs != null ? `${q.etaPartial ? "mancano almeno" : "mancano"} ${fmtTime(q.etaSecs)}` : "";
+  $("#q-elapsed").textContent = q.elapsedSecs != null ? t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }) : "";
+  $("#q-eta").textContent = busy && q.etaSecs != null ? t(q.etaPartial ? "at least {time} left" : "{time} left", { time: fmtTime(q.etaSecs) }) : "";
 }
 
 // ------------------------------------------------------------ icons
@@ -177,42 +177,42 @@ function renderMini() {
   const running = q.jobs.filter((j) => j.status === "running").length;
 
   $("#mini-sum").textContent = pending.length
-    ? `${pending.length} job da completare${running > 1 ? ` · ${running} in parallelo` : ""}${q.bytesPerSec > 0 ? ` · ${fmtBytes(q.bytesPerSec)}/s` : ""}`
-    : q.jobs.length ? "Tutti i job sono conclusi" : "Coda vuota";
-  setIcon($("#mini-pause-all"), q.paused ? "play" : "pause", q.paused ? "Riprendi coda" : "Pausa coda");
+    ? `${pending.length === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending.length })}${running > 1 ? ` · ${t("{n} in parallel", { n: running })}` : ""}${q.bytesPerSec > 0 ? ` · ${fmtBytes(q.bytesPerSec)}/s` : ""}`
+    : q.jobs.length ? t("All jobs have finished") : t("Queue empty");
+  setIcon($("#mini-pause-all"), q.paused ? "play" : "pause", q.paused ? t("Resume queue") : t("Pause queue"));
 
   // Whole queue.
   const busy = pending.length > 0;
   const total = busy ? (q.overall || 0) * 100 : q.elapsedSecs != null ? 100 : 0;
   $("#mini-total").classList.toggle("paused", !!q.paused);
   $("#mini-total-fill").style.width = `${total.toFixed(1)}%`;
-  $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? "Completata" : "";
+  $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? t("Complete") : "";
   const tm = [];
-  if (busy && q.totalBytes) tm.push(`${fmtBytes(q.bytesDone)} di ${fmtBytes(q.totalBytes)}`);
-  if (q.elapsedSecs != null) tm.push(`${busy ? "trascorso" : "durata"} ${fmtTime(q.elapsedSecs)}`);
-  if (busy && q.etaSecs != null) tm.push(`${q.etaPartial ? "mancano almeno" : "mancano"} ${fmtTime(q.etaSecs)}`);
-  $("#mini-total-meta").textContent = tm.join(" · ") || "Trascina qui file o cartelle, oppure usa +";
+  if (busy && q.totalBytes) tm.push(t("{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }));
+  if (q.elapsedSecs != null) tm.push(t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }));
+  if (busy && q.etaSecs != null) tm.push(t(q.etaPartial ? "at least {time} left" : "{time} left", { time: fmtTime(q.etaSecs) }));
+  $("#mini-total-meta").textContent = tm.join(" · ") || t("Drop files or folders here, or use +");
 
   // Job in progress.
   $("#mini-job").hidden = !current;
   if (current) {
     const j = current;
     $("#mini-job").classList.toggle("paused", j.status === "paused");
-    $("#mini-job-title").textContent = `${j.kind === "move" ? "Sposta" : "Copia"} ${jobTitle(j)}`;
+    $("#mini-job-title").textContent = `${j.kind === "move" ? t("Move") : t("Copy")} ${jobTitle(j)}`;
     $("#mini-job-title").title = `${j.sources.join("\n")}\n→ ${j.dest}`;
     const p = pct(j.bytesDone, j.totalBytes);
     const scanning = j.phase === "scanning";
     $("#mini-job-fill").style.width = scanning ? "0" : `${p.toFixed(1)}%`;
-    $("#mini-job-pct").textContent = j.totalBytes ? fmtPct(p) : scanning ? "Analisi…" : "";
+    $("#mini-job-pct").textContent = j.totalBytes ? fmtPct(p) : scanning ? t("Scanning…") : "";
     const jm = [];
-    if (j.question) jm.push("Domanda in attesa");
+    if (j.question) jm.push(t("Waiting for an answer"));
     if (j.status === "running" && j.bytesPerSec > 0) jm.push(`${fmtBytes(j.bytesPerSec)}/s`);
-    if (j.elapsedSecs != null) jm.push(`trascorso ${fmtTime(j.elapsedSecs)}`);
-    if (j.status === "running" && j.etaSecs != null) jm.push(`mancano ${fmtTime(j.etaSecs)}`);
+    if (j.elapsedSecs != null) jm.push(t("elapsed {time}", { time: fmtTime(j.elapsedSecs) }));
+    if (j.status === "running" && j.etaSecs != null) jm.push(t("{time} left", { time: fmtTime(j.etaSecs) }));
     jm.push(`→ ${j.dest}`);
     $("#mini-job-meta").textContent = jm.join(" · ");
     const pb = $("#mini-job-pause");
-    setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? "Riprendi" : "Pausa");
+    setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? t("Resume") : t("Pause"));
     pb.onclick = () => invoke("job_action", { id: j.id, action: j.status === "paused" ? "resume" : "pause" }).then(refresh);
     $("#mini-job-cancel").onclick = () => invoke("job_action", { id: j.id, action: "cancel" }).then(refresh);
   }
@@ -221,7 +221,7 @@ function renderMini() {
   const rest = pending.filter((j) => j !== current);
   const doneCount = q.jobs.length - pending.length;
   $("#mini-queue").hidden = rest.length === 0 && doneCount === 0;
-  $("#mini-queue-sum").textContent = `Coda: ${rest.length} ${rest.length === 1 ? "job rimanente" : "job rimanenti"}${doneCount ? ` · ${doneCount} conclusi` : ""}`;
+  $("#mini-queue-sum").textContent = (rest.length === 1 ? t("Queue: 1 job left") : t("Queue: {n} jobs left", { n: rest.length })) + (doneCount ? ` · ${t("{n} finished", { n: doneCount })}` : "");
   const key = JSON.stringify(rest.map((j) => [j.id, j.status, j.question ? 1 : 0]));
   const list = $("#mini-list");
   if (list.dataset.key !== key) {
@@ -230,24 +230,24 @@ function renderMini() {
       const li = document.createElement("li");
       const k = document.createElement("span");
       k.className = "k";
-      k.textContent = j.kind === "move" ? "Sposta" : "Copia";
-      const t = document.createElement("span");
-      t.className = "t";
-      t.textContent = `${jobTitle(j)} → ${j.dest}`;
-      t.title = `${j.sources.join("\n")}\n→ ${j.dest}`;
+      k.textContent = j.kind === "move" ? t("Move") : t("Copy");
+      const tx = document.createElement("span");
+      tx.className = "t";
+      tx.textContent = `${jobTitle(j)} → ${j.dest}`;
+      tx.title = `${j.sources.join("\n")}\n→ ${j.dest}`;
       const st = document.createElement("span");
       st.className = "st";
-      st.textContent = j.question ? "Domanda" : STATUS_LABEL[j.status];
+      st.textContent = j.question ? t("Question") : STATUS_LABEL[j.status];
       const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
-      const up = miniButton("up", "Sposta su", () => moveBy(j.id, -1));
+      const up = miniButton("up", t("Move up"), () => moveBy(j.id, -1));
       up.disabled = i === 0;
-      const down = miniButton("down", "Sposta giù", () => moveBy(j.id, 1));
+      const down = miniButton("down", t("Move down"), () => moveBy(j.id, 1));
       down.disabled = i === rest.length - 1;
       const hold = j.status === "queued" || j.status === "running"
-        ? miniButton("pause", j.status === "queued" ? "Trattieni (non avviare)" : "Pausa", act("pause"))
-        : miniButton("play", "Riprendi", act("resume"));
-      const rm = miniButton("remove", "Annulla e togli dalla lista", act("remove"), "danger");
-      li.append(k, t, st, up, down, hold, rm);
+        ? miniButton("pause", j.status === "queued" ? t("Hold (don't start)") : t("Pause"), act("pause"))
+        : miniButton("play", t("Resume"), act("resume"));
+      const rm = miniButton("remove", t("Cancel and remove from the list"), act("remove"), "danger");
+      li.append(k, tx, st, up, down, hold, rm);
       return li;
     }));
   }
@@ -341,14 +341,14 @@ function updateRow(el, job, index) {
   const s = job.status;
   const finished = ["done", "failed", "cancelled"].includes(s);
   el.className = `job ${s}${finished ? " finished" : ""}${s === "running" && job.phase === "scanning" ? " scanning" : ""}`;
-  el.querySelector(".kind").textContent = job.kind === "move" ? "Sposta" : "Copia";
+  el.querySelector(".kind").textContent = job.kind === "move" ? t("Move") : t("Copy");
   const title = el.querySelector(".title");
   title.textContent = jobTitle(job);
   title.title = job.sources.join("\n");
   const chip = el.querySelector(".chip");
   chip.className = `chip ${s}`;
   if (job.question) chip.className = "chip asking";
-  chip.textContent = job.question ? "Domanda in attesa" : s === "running" && job.phase === "scanning" ? "Analisi…" : s === "running" && job.phase === "cleaning" ? "Pulizia origine…" : STATUS_LABEL[s];
+  chip.textContent = job.question ? t("Waiting for an answer") : s === "running" && job.phase === "scanning" ? t("Scanning…") : s === "running" && job.phase === "cleaning" ? t("Cleaning up source…") : STATUS_LABEL[s];
   el.querySelector(".dest").textContent = job.dest;
 
   const jobPct = s === "done" ? 100 : pct(job.bytesDone, job.totalBytes);
@@ -361,20 +361,20 @@ function updateRow(el, job, index) {
   const filePct = pct(job.currentBytes, job.currentSize);
   el.querySelector(".file-fill").style.width = `${filePct.toFixed(1)}%`;
   el.querySelector(".file-pct").textContent = live ? fmtPct(filePct) : "";
-  el.querySelector(".file-row").title = live ? `${job.current}\n${fmtBytes(job.currentBytes)} di ${fmtBytes(job.currentSize)}` : "";
+  el.querySelector(".file-row").title = live ? `${job.current}\n${t("{done} of {total}", { done: fmtBytes(job.currentBytes), total: fmtBytes(job.currentSize) })}` : "";
 
   const started = job.totalFiles > 0 || job.filesDone > 0;
-  el.querySelector(".files").textContent = started ? `${job.filesDone} di ${job.totalFiles} file` + (job.filesSkipped ? ` (${job.filesSkipped} saltati)` : "") : "";
-  el.querySelector(".bytes").textContent = job.totalBytes ? `${fmtBytes(job.bytesDone)} di ${fmtBytes(job.totalBytes)}` : "";
+  el.querySelector(".files").textContent = started ? t("{done} of {total} files", { done: job.filesDone, total: job.totalFiles }) + (job.filesSkipped ? ` (${t("{n} skipped", { n: job.filesSkipped })})` : "") : "";
+  el.querySelector(".bytes").textContent = job.totalBytes ? t("{done} of {total}", { done: fmtBytes(job.bytesDone), total: fmtBytes(job.totalBytes) }) : "";
   el.querySelector(".speed").textContent = s === "running" && job.bytesPerSec > 0 ? `${fmtBytes(job.bytesPerSec)}/s` : "";
-  el.querySelector(".eta").textContent = s === "running" && job.etaSecs != null ? `mancano ${fmtTime(job.etaSecs)}` : "";
-  el.querySelector(".elapsed").textContent = job.elapsedSecs != null ? `${finished ? "durata" : "trascorso"} ${fmtTime(job.elapsedSecs)}` : "";
+  el.querySelector(".eta").textContent = s === "running" && job.etaSecs != null ? t("{time} left", { time: fmtTime(job.etaSecs) }) : "";
+  el.querySelector(".elapsed").textContent = job.elapsedSecs != null ? t(finished ? "took {time}" : "elapsed {time}", { time: fmtTime(job.elapsedSecs) }) : "";
   el.querySelector(".current").textContent = job.status === "running" || job.status === "paused" ? job.current : "";
 
   const fails = el.querySelector(".failures");
   fails.hidden = job.failureCount === 0;
   if (job.failureCount) {
-    fails.querySelector("summary").textContent = `${job.failureCount} ${job.failureCount === 1 ? "elemento non trasferito" : "elementi non trasferiti"}`;
+    fails.querySelector("summary").textContent = job.failureCount === 1 ? t("1 item not transferred") : t("{n} items not transferred", { n: job.failureCount });
     const key = `${job.failureCount}`;
     if (fails.dataset.key !== key) {
       fails.dataset.key = key;
@@ -396,8 +396,8 @@ function updateRow(el, job, index) {
 
   const show = (cls, on) => { el.querySelector(cls).hidden = !on; };
   show(".b-pause", s === "running" || s === "queued");
-  el.querySelector(".b-pause").textContent = s === "queued" ? "Trattieni" : "Pausa";
-  el.querySelector(".b-pause").title = s === "queued" ? "Non avviare finché non lo riprendi" : "Metti in pausa";
+  el.querySelector(".b-pause").textContent = s === "queued" ? t("Hold") : t("Pause");
+  el.querySelector(".b-pause").title = s === "queued" ? t("Don't start until resumed") : t("Pause");
   show(".b-resume", s === "paused" || s === "held");
   show(".b-retry", s === "failed" || s === "cancelled");
   show(".b-cancel", !finished);
@@ -405,7 +405,7 @@ function updateRow(el, job, index) {
   show(".b-down", !finished);
   el.querySelector(".b-up").disabled = index === 0;
   el.querySelector(".b-down").disabled = index === queue.jobs.length - 1;
-  el.querySelector(".b-remove").title = finished ? "Togli dalla lista" : "Annulla e togli dalla lista";
+  el.querySelector(".b-remove").title = finished ? t("Remove from the list") : t("Cancel and remove from the list");
 }
 
 async function refresh() {
@@ -419,7 +419,7 @@ async function refresh() {
 let askingId = null;
 
 function fmtDate(secs) {
-  return secs == null ? "—" : new Date(secs * 1000).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "medium" });
+  return secs == null ? "—" : new Date(secs * 1000).toLocaleString(LOCALE, { dateStyle: "short", timeStyle: "medium" });
 }
 
 function dirName(p) {
@@ -440,10 +440,10 @@ function showQuestion() {
   const q = job.question;
   askingId = job.id;
   dlg.dataset.dest = q.dest;
-  dlg.querySelector(".ask-job").textContent = `${job.kind === "move" ? "Sposta" : "Copia"}: ${jobTitle(job)} → ${job.dest}`;
+  dlg.querySelector(".ask-job").textContent = `${job.kind === "move" ? t("Move") : t("Copy")}: ${jobTitle(job)} → ${job.dest}`;
   dlg.querySelector(".ask-name").textContent = baseName(q.dest);
   dlg.querySelector(".ask-dir").textContent = dirName(q.dest);
-  const newer = q.srcModified != null && q.destModified != null ? (q.srcModified > q.destModified ? " (più recente)" : q.srcModified < q.destModified ? " (più vecchio)" : "") : "";
+  const newer = q.srcModified != null && q.destModified != null ? (q.srcModified > q.destModified ? ` (${t("newer")})` : q.srcModified < q.destModified ? ` (${t("older")})` : "") : "";
   dlg.querySelector(".ask-src-size").textContent = fmtBytes(q.srcSize);
   dlg.querySelector(".ask-dest-size").textContent = fmtBytes(q.destSize);
   dlg.querySelector(".ask-src-date").textContent = fmtDate(q.srcModified) + newer;
@@ -477,11 +477,11 @@ $("#dlg-ask").addEventListener("close", async () => {
 
 let toastTimer;
 function toast(msg) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.hidden = false;
+  const el = $("#toast");
+  el.textContent = msg;
+  el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 5000);
+  toastTimer = setTimeout(() => (el.hidden = true), 5000);
 }
 
 // ------------------------------------------------------------ new job dialog
@@ -493,7 +493,7 @@ function renderSources() {
   if (!newSources.length) {
     const li = document.createElement("li");
     li.className = "placeholder";
-    li.textContent = "Nessun elemento. Aggiungi file o cartelle, o trascinali sulla finestra.";
+    li.textContent = t("Nothing yet. Add files or folders, or drop them on the window.");
     ul.replaceChildren(li);
     return;
   }
@@ -505,7 +505,7 @@ function renderSources() {
     const del = document.createElement("button");
     del.type = "button";
     del.textContent = "✕";
-    del.title = "Togli";
+    del.title = t("Remove");
     del.onclick = () => { newSources.splice(i, 1); renderSources(); };
     li.append(span, del);
     return li;
@@ -525,7 +525,7 @@ function renderExtraDests() {
     x.type = "button";
     x.className = "icon";
     x.textContent = "✕";
-    x.title = "Togli questa destinazione";
+    x.title = t("Remove this destination");
     x.onclick = () => { extraDests.splice(i, 1); renderExtraDests(); };
     li.append(span, x);
     return li;
@@ -609,11 +609,11 @@ async function showShellStatus(st) {
   st = st || (await invoke("shell_status"));
   const p = $("#shell-status");
   if (!st.dllFound) {
-    p.textContent = "Il file zcopier_shell.dll non è nella cartella del programma, quindi il menu contestuale non è disponibile.";
+    p.textContent = t("zcopier_shell.dll is not in the program folder, so the context menu is not available.");
   } else if (st.installed) {
-    p.textContent = "Attiva: trovi Zcopier nel menu del tasto destro e nel trascinamento col tasto destro. Su Windows 11 è sotto «Mostra altre opzioni».";
+    p.textContent = t("On: Zcopier is in the right-click menu and in right-button drag and drop. On Windows 11 it is under “Show more options”.");
   } else {
-    p.textContent = "Non attiva. Attivandola, Zcopier compare nel menu del tasto destro di Esplora risorse (solo per il tuo utente, senza permessi di amministratore).";
+    p.textContent = t("Off. Turning it on adds Zcopier to the File Explorer right-click menu (for your user only, no admin rights needed).");
   }
   $("#shell-install").disabled = !st.dllFound || st.installed;
   $("#shell-remove").disabled = !st.dllFound || !st.installed;
@@ -629,6 +629,7 @@ $("#btn-settings").onclick = async () => {
   $("#set-autostart").checked = await invoke("get_autostart");
   $("#set-default").checked = await invoke("get_default_handler");
   $("#set-updates").checked = s.checkUpdates !== false;
+  $("#set-language").value = s.language || "auto";
   showUpdateStatus();
   $("#dlg-settings").showModal();
   showShellStatus();
@@ -643,6 +644,7 @@ async function saveSettings(e) {
       closeToTray: $("#set-tray").checked,
       parallelByDisk: $("#set-by-disk").checked,
       checkUpdates: $("#set-updates").checked,
+      language: $("#set-language").value,
     });
   }
   try {
@@ -656,6 +658,10 @@ $("#set-parallel").onchange = saveSettings;
 $("#set-tray").onchange = saveSettings;
 $("#set-by-disk").onchange = saveSettings;
 $("#set-updates").onchange = saveSettings;
+$("#set-language").onchange = async (e) => {
+  await saveSettings(e);
+  location.reload(); // texts are translated once, when the page loads
+};
 $("#set-autostart").onchange = async () => {
   const box = $("#set-autostart");
   try {
@@ -670,7 +676,7 @@ $("#set-default").onchange = async () => {
   const box = $("#set-default");
   try {
     box.checked = await invoke("set_default_handler", { enabled: box.checked });
-    if (box.checked && !(await invoke("shell_status")).installed) toast("Attiva anche l'integrazione con Esplora risorse, altrimenti Windows non chiama Zcopier.");
+    if (box.checked && !(await invoke("shell_status")).installed) toast(t("Turn on the File Explorer integration too, otherwise Windows doesn't call Zcopier."));
   } catch (err) {
     box.checked = !box.checked;
     toast(String(err));
@@ -681,7 +687,7 @@ for (const [btn, install] of [["#shell-install", true], ["#shell-remove", false]
   $(btn).onclick = async () => {
     try {
       showShellStatus(await invoke("shell_install", { install }));
-      toast(install ? "Integrazione attivata. Se non vedi le voci, riapri Esplora risorse." : "Integrazione disattivata.");
+      toast(install ? t("Integration turned on. If you don't see the entries, reopen File Explorer.") : t("Integration turned off."));
     } catch (err) {
       toast(String(err));
     }
@@ -697,10 +703,10 @@ function showUpdateStatus(err) {
   const st = $("#upd-status");
   invoke("app_version").then((v) => ($("#upd-current").textContent = v));
   if (err) st.textContent = String(err);
-  else if (update && update.available) st.textContent = `È disponibile la versione ${update.latest}.`;
-  else if (update) st.textContent = "Zcopier è aggiornato.";
+  else if (update && update.available) st.textContent = t("Version {v} is available.", { v: update.latest });
+  else if (update) st.textContent = t("Zcopier is up to date.");
   $("#upd-install").hidden = !(update && update.available && update.installerUrl);
-  $("#upd-install").textContent = update && update.available ? `Installa la ${update.latest}` : "Installa";
+  $("#upd-install").textContent = update && update.available ? t("Install {v}", { v: update.latest }) : t("Install");
   const banner = $("#update-banner");
   banner.hidden = !(update && update.available && update.installerUrl) || updateDismissed;
   if (update) $("#upd-banner-ver").textContent = update.latest;
@@ -710,7 +716,7 @@ function showUpdateStatus(err) {
 async function checkUpdate(manual) {
   if (manual) {
     $("#upd-check").disabled = true;
-    $("#upd-status").textContent = "Controllo in corso…";
+    $("#upd-status").textContent = t("Checking…");
   }
   try {
     update = await invoke("check_update");
@@ -725,12 +731,12 @@ async function checkUpdate(manual) {
 
 async function installUpdate(force = false) {
   if (!update || !update.installerUrl) return;
-  toast(`Scarico Zcopier ${update.latest}…`);
+  toast(t("Downloading Zcopier {v}…", { v: update.latest }));
   try {
     await invoke("install_update", { url: update.installerUrl, name: update.installerName, force });
   } catch (err) {
     if (String(err) === "busy") $("#dlg-update-busy").showModal();
-    else toast(`Aggiornamento non riuscito: ${err}`);
+    else toast(t("Update failed: {err}", { err }));
   }
 }
 
@@ -790,7 +796,7 @@ function fakeInvoke(cmd) {
     });
   }
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, checkUpdates: true });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, checkUpdates: true, language: "auto" });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "app_version") return Promise.resolve("0.1.0");
   if (cmd === "check_update") return Promise.resolve({ current: "0.1.0", latest: "0.2.0", available: true, notes: "", pageUrl: "", installerUrl: "https://x", installerName: "Zcopier_0.2.0_x64-setup.exe" });

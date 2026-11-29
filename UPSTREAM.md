@@ -1,44 +1,45 @@
-# Allineamento con BetterCopy
+# Keeping up with BetterCopy
 
-Zcopier usa il motore di [BetterCopy](https://github.com/articulite/BetterCopy) (MIT) e lo segue
-man mano che viene aggiornato.
+Zcopier uses the engine of [BetterCopy](https://github.com/articulite/BetterCopy) (MIT) and follows
+it as it is updated.
 
-## Cosa viene da BetterCopy e come
+## What comes from BetterCopy, and how
 
-| Parte a monte | In Zcopier | Come arriva |
+| Upstream | In Zcopier | How it arrives |
 | --- | --- | --- |
-| `better_copy_core/src/profiler.rs` (tipo di disco, concorrenza) | `zcopier_core::profiler` | dipendenza Cargo, **così com'è** |
-| `better_copy_core/src/walker.rs` (elenco dei file, percorsi lunghi, copia su sé stessi) | `zcopier_core::walker` | dipendenza Cargo, **così com'è** |
-| `better_copy_core/src/engine.rs` (copia in parallelo) | `crates/zcopier_core/src/engine.rs` | **riscritto** (pausa, regole sui conflitti, coda, avanzamento per file): le modifiche a monte si portano a mano |
-| `better_copy_core/src/trigger.rs`, GUI, `bcopy` | non usati | Zcopier si integra con Esplora risorse tramite la sua DLL COM |
+| `better_copy_core/src/profiler.rs` (drive type, concurrency) | `zcopier_core::profiler` | Cargo dependency, **used as is** |
+| `better_copy_core/src/walker.rs` (file list, long paths, self-copy checks) | `zcopier_core::walker` | Cargo dependency, **used as is** |
+| `better_copy_core/src/engine.rs` (parallel copy) | `crates/zcopier_core/src/engine.rs` | **rewritten** (pause, conflict rules, queue, per-file progress): upstream changes are ported by hand |
+| `better_copy_core/src/trigger.rs`, GUI, `bcopy` | not used | Zcopier integrates with Explorer through its own COM DLL |
 
-La revisione di BetterCopy è fissata in un solo punto, `crates/zcopier_core/Cargo.toml`:
+The BetterCopy revision is pinned in one place, `crates/zcopier_core/Cargo.toml`:
 
 ```toml
 better_copy_core = { git = "https://github.com/articulite/BetterCopy", rev = "<commit>" }
 ```
 
-## Aggiornamento automatico
+## Automatic updates
 
-Il workflow [`bettercopy-sync.yml`](.github/workflows/bettercopy-sync.yml) gira ogni giorno
-(e a mano da *Actions → BetterCopy sync → Run workflow*, anche verso un ref preciso):
+The [`bettercopy-sync.yml`](.github/workflows/bettercopy-sync.yml) workflow runs every day
+(and by hand from *Actions → BetterCopy sync → Run workflow*, optionally towards a given ref):
 
-1. controlla se a monte ci sono commit nuovi in `better_copy_core/` (i commit solo di README o benchmark non contano);
-2. se ci sono, aggiorna la revisione e `Cargo.lock` e apre (o aggiorna) la PR dal branch `bettercopy/update`,
-   assegnata a te con richiesta di revisione (quindi arriva la notifica di GitHub), con l'elenco dei commit, i file cambiati e, se `engine.rs` è cambiato, il suo diff e l'etichetta `engine-port-needed`;
-3. avvia la CI Windows su quel branch: build, test del motore su NTFS, test COM della DLL, installer.
+1. it checks for new upstream commits in `better_copy_core/` (commits touching only README or benchmarks don't count);
+2. if there are some, it bumps the revision, `Cargo.lock` and the changelog, and opens (or updates) a pull request
+   from the `bettercopy/update` branch, assigned to the repository owner with a review request so GitHub notifies them.
+   The pull request lists the commits and changed files and, when `engine.rs` changed, includes its diff and the
+   `engine-port-needed` label. It is labelled `release:patch`;
+3. it starts the Windows CI on that branch: build, engine tests on NTFS, COM test of the DLL, installer.
 
-Se la CI è verde e non c'è `engine-port-needed`, la PR si può unire così com'è.
-Con `engine-port-needed`, prima di unire si portano in `engine.rs` di Zcopier le modifiche a monte che servono
-(il diff è nella descrizione della PR), oppure si scrive nella PR perché non servono.
+With green CI and no `engine-port-needed`, the pull request can be merged as is. With `engine-port-needed`,
+port the upstream changes Zcopier needs into its `engine.rs` first (the diff is in the pull request description),
+or write in the pull request why they are not needed.
 
-Quando una PR di aggiornamento viene unita, il workflow [`release.yml`](.github/workflows/release.yml)
-pubblica da solo una nuova versione di Zcopier (patch successiva) con l'installer: le app installate la
-trovano con *Cerca aggiornamenti* e la propongono.
+Merging publishes a new patch release (see [RELEASING.md](RELEASING.md)), which installed apps offer with
+**Check for updates**.
 
-Lo stesso controllo si lancia in locale con `scripts/bettercopy-sync.sh [ref]`.
+The same check runs locally with `scripts/bettercopy-sync.sh [ref]`.
 
-### Impostazione richiesta sul repository
+### Repository setting
 
-Perché il workflow possa aprire la PR, in *Settings → Actions → General → Workflow permissions*
-va attivato **Allow GitHub Actions to create and approve pull requests**.
+For the workflow to open pull requests, enable **Allow GitHub Actions to create and approve pull requests**
+in *Settings → Actions → General → Workflow permissions*.

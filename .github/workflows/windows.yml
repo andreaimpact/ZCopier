@@ -33,7 +33,7 @@ jobs:
           Copy-Item target/release/zcopier.exe $out
           Copy-Item target/release/zcopier_shell.dll $out
           Copy-Item scripts/install.ps1, scripts/uninstall.ps1 $out
-          Copy-Item README.md $out/LEGGIMI.md
+          Copy-Item README.md $out/README.md
           Copy-Item LICENSE, LICENSE-BetterCopy $out
 
       - uses: actions/upload-artifact@v4
@@ -55,8 +55,8 @@ jobs:
           $setup = Get-ChildItem target/release/bundle/nsis/*.exe | Select-Object -First 1
           Start-Process $setup.FullName -ArgumentList "/S" -Wait
           $dll = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter zcopier_shell.dll -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $dll) { throw "DLL non installata" }
-          Write-Host "Installata in $($dll.FullName)"
+          if (-not $dll) { throw "DLL not installed" }
+          Write-Host "Installed in $($dll.FullName)"
           # Keep the DLL loaded in another process, as Explorer does.
           $holderScript = Join-Path $env:RUNNER_TEMP "hold-dll.ps1"
           @'
@@ -67,18 +67,18 @@ jobs:
           '@ | Set-Content $holderScript
           $holder = Start-Process pwsh -PassThru -ArgumentList "-NoProfile", "-File", $holderScript, $dll.FullName
           Start-Sleep 5
-          if ($holder.HasExited) { throw "Il processo di prova non ha caricato la DLL" }
+          if ($holder.HasExited) { throw "The test process did not load the DLL" }
           $before = (Get-Item $dll.FullName).LastWriteTimeUtc
           (Get-Item $dll.FullName).LastWriteTimeUtc = [datetime]::UtcNow.AddDays(-1) # mark the old copy
           $sw = [Diagnostics.Stopwatch]::StartNew()
           $p = Start-Process $setup.FullName -ArgumentList "/S" -Wait -PassThru
-          Write-Host "Reinstallazione: exit $($p.ExitCode) in $($sw.Elapsed.TotalSeconds) s"
+          Write-Host "Reinstall: exit $($p.ExitCode) in $($sw.Elapsed.TotalSeconds) s"
           Get-ChildItem $dll.DirectoryName | Format-Table Name, Length, LastWriteTimeUtc
           (Get-Process -Id $holder.Id).Modules | Where-Object ModuleName -like "zcopier*" | Format-Table ModuleName, FileName
-          Write-Host "Data DLL prima: $before"
-          if ($p.ExitCode -ne 0) { throw "Reinstallazione fallita: $($p.ExitCode)" }
-          if (-not (Test-Path $dll.FullName)) { throw "La nuova DLL manca" }
-          if ((Get-Item $dll.FullName).LastWriteTimeUtc -lt [datetime]::UtcNow.AddHours(-12)) { throw "La DLL non e' stata sostituita" }
+          Write-Host "DLL date before: $before"
+          if ($p.ExitCode -ne 0) { throw "Reinstall failed: $($p.ExitCode)" }
+          if (-not (Test-Path $dll.FullName)) { throw "The new DLL is missing" }
+          if ((Get-Item $dll.FullName).LastWriteTimeUtc -lt [datetime]::UtcNow.AddHours(-12)) { throw "The DLL was not replaced" }
           Stop-Process $holder -Force
 
       - uses: actions/upload-artifact@v4

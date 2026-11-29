@@ -34,18 +34,18 @@ fn dll_path() -> PathBuf {
         .skip(1)
         .map(|d| d.join("zcopier_shell.dll"))
         .find(|p| p.exists())
-        .unwrap_or_else(|| panic!("zcopier_shell.dll non trovata sopra {}: esegui `cargo build -p zcopier_shell` e imposta ZCOPIER_SHELL_DLL", exe.display()))
+        .unwrap_or_else(|| panic!("zcopier_shell.dll not found above {}: run `cargo build -p zcopier_shell` and set ZCOPIER_SHELL_DLL", exe.display()))
 }
 
 fn load() -> HMODULE {
     let p = dll_path();
-    assert!(p.exists(), "DLL non trovata: {}", p.display());
+    assert!(p.exists(), "DLL not found: {}", p.display());
     unsafe { LoadLibraryW(&HSTRING::from(p.as_os_str())).unwrap() }
 }
 
 fn proc<T>(m: HMODULE, name: &str) -> T {
     let cname = format!("{name}\0");
-    let f = unsafe { GetProcAddress(m, PCSTR(cname.as_ptr())) }.unwrap_or_else(|| panic!("{name} non esportata"));
+    let f = unsafe { GetProcAddress(m, PCSTR(cname.as_ptr())) }.unwrap_or_else(|| panic!("{name} not exported"));
     unsafe { std::mem::transmute_copy(&f) }
 }
 
