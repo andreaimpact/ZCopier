@@ -152,7 +152,11 @@ const TRANSLATIONS = {
       "Downloading Zcopier {v}…": "Scarico Zcopier {v}…",
       "Update failed: {err}": "Aggiornamento non riuscito: {err}",
       "Language": "Lingua",
-      "Automatic (Windows language)": "Automatica (lingua di Windows)"
+      "Automatic (Windows language)": "Automatica (lingua di Windows)",
+      "Theme": "Tema",
+      "Automatic (Windows setting)": "Automatico (impostazione di Windows)",
+      "Light": "Chiaro",
+      "Dark": "Scuro"
     },
     // Elements marked data-i18n, matched on their (whitespace-normalised) inner HTML.
     html: {

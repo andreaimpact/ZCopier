@@ -37,11 +37,13 @@ struct Settings {
     check_updates: bool,
     /// Interface language: "auto" (Windows display language), "en" or "it".
     language: String,
+    /// Colors: "auto" (follows Windows), "light" or "dark".
+    theme: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, check_updates: true, language: "auto".into() }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, check_updates: true, language: "auto".into(), theme: "auto".into() }
     }
 }
 
