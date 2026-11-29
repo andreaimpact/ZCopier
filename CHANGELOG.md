@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-29
+
 - Added: editable job queue (reorder, pause and resume, hold, cancel, retry) with a whole-queue progress bar.
 - Added: File Explorer right-click menu and right-button drag and drop, with an option to replace Windows copy and move.
 - Added: conflict handling (ask, keep both, skip, overwrite, overwrite if newer), multiple destinations, parallel disks option.
@@ -13,3 +15,4 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 - Added: "Check for updates": looks for new GitHub releases at startup and installs them.
 - Added: English interface; Italian follows the Windows display language or Settings → Language. The Explorer menu entries follow the same setting.
 - Changed: the disk profiler and file walker now come directly from BetterCopy, pinned to `a3e239b`; a daily workflow proposes engine updates.
+
