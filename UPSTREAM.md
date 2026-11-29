@@ -32,6 +32,10 @@ Se la CI è verde e non c'è `engine-port-needed`, la PR si può unire così com
 Con `engine-port-needed`, prima di unire si portano in `engine.rs` di Zcopier le modifiche a monte che servono
 (il diff è nella descrizione della PR), oppure si scrive nella PR perché non servono.
 
+Quando una PR di aggiornamento viene unita, il workflow [`release.yml`](.github/workflows/release.yml)
+pubblica da solo una nuova versione di Zcopier (patch successiva) con l'installer: le app installate la
+trovano con *Cerca aggiornamenti* e la propongono.
+
 Lo stesso controllo si lancia in locale con `scripts/bettercopy-sync.sh [ref]`.
 
 ### Impostazione richiesta sul repository

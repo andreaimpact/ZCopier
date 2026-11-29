@@ -267,6 +267,8 @@ async function fitWindow() {
     return;
   }
   let h = Math.ceil($("#mini").scrollHeight);
+  const banner = $("#update-banner");
+  if (!banner.hidden) h += Math.ceil(banner.offsetHeight) + 8;
   if ($("#dlg-ask").open) h = Math.max(h, 440); // room for the conflict question
   if (Math.abs(h - fittedHeight) < 2) return;
   fittedHeight = h;
@@ -626,6 +628,8 @@ $("#btn-settings").onclick = async () => {
   settingsCache = s;
   $("#set-autostart").checked = await invoke("get_autostart");
   $("#set-default").checked = await invoke("get_default_handler");
+  $("#set-updates").checked = s.checkUpdates !== false;
+  showUpdateStatus();
   $("#dlg-settings").showModal();
   showShellStatus();
 };
@@ -638,6 +642,7 @@ async function saveSettings(e) {
       maxParallel: Number($("#set-parallel").value),
       closeToTray: $("#set-tray").checked,
       parallelByDisk: $("#set-by-disk").checked,
+      checkUpdates: $("#set-updates").checked,
     });
   }
   try {
@@ -650,6 +655,7 @@ $("#set-conflict").onchange = saveSettings;
 $("#set-parallel").onchange = saveSettings;
 $("#set-tray").onchange = saveSettings;
 $("#set-by-disk").onchange = saveSettings;
+$("#set-updates").onchange = saveSettings;
 $("#set-autostart").onchange = async () => {
   const box = $("#set-autostart");
   try {
@@ -682,6 +688,64 @@ for (const [btn, install] of [["#shell-install", true], ["#shell-remove", false]
   };
 }
 
+// ------------------------------------------------------------ updates
+
+let update = null; // last answer of check_update
+let updateDismissed = false;
+
+function showUpdateStatus(err) {
+  const st = $("#upd-status");
+  invoke("app_version").then((v) => ($("#upd-current").textContent = v));
+  if (err) st.textContent = String(err);
+  else if (update && update.available) st.textContent = `È disponibile la versione ${update.latest}.`;
+  else if (update) st.textContent = "Zcopier è aggiornato.";
+  $("#upd-install").hidden = !(update && update.available && update.installerUrl);
+  $("#upd-install").textContent = update && update.available ? `Installa la ${update.latest}` : "Installa";
+  const banner = $("#update-banner");
+  banner.hidden = !(update && update.available && update.installerUrl) || updateDismissed;
+  if (update) $("#upd-banner-ver").textContent = update.latest;
+  if (document.body.classList.contains("compact")) fitWindow();
+}
+
+async function checkUpdate(manual) {
+  if (manual) {
+    $("#upd-check").disabled = true;
+    $("#upd-status").textContent = "Controllo in corso…";
+  }
+  try {
+    update = await invoke("check_update");
+    if (manual) updateDismissed = false;
+    showUpdateStatus();
+  } catch (err) {
+    if (manual) showUpdateStatus(err);
+  } finally {
+    $("#upd-check").disabled = false;
+  }
+}
+
+async function installUpdate(force = false) {
+  if (!update || !update.installerUrl) return;
+  toast(`Scarico Zcopier ${update.latest}…`);
+  try {
+    await invoke("install_update", { url: update.installerUrl, name: update.installerName, force });
+  } catch (err) {
+    if (String(err) === "busy") $("#dlg-update-busy").showModal();
+    else toast(`Aggiornamento non riuscito: ${err}`);
+  }
+}
+
+$("#upd-check").onclick = () => checkUpdate(true);
+$("#upd-install").onclick = () => installUpdate();
+$("#upd-banner-install").onclick = () => installUpdate();
+$("#upd-banner-notes").onclick = () => update && invoke("open_folder", { path: update.pageUrl });
+$("#upd-banner-close").onclick = () => {
+  updateDismissed = true;
+  showUpdateStatus();
+};
+$("#dlg-update-busy").addEventListener("close", () => {
+  if ($("#dlg-update-busy").returnValue === "install") installUpdate(true);
+});
+
 // ------------------------------------------------------------ close & events
 
 $("#dlg-close").addEventListener("close", () => {
@@ -709,6 +773,7 @@ refresh();
 invoke("get_settings").then((s) => {
   settingsCache = s;
   if (s.compact) setCompact(true, false);
+  if (s.checkUpdates !== false) setTimeout(() => checkUpdate(false), 8000);
 });
 
 // ------------------------------------------------------------ browser preview
@@ -725,8 +790,10 @@ function fakeInvoke(cmd) {
     });
   }
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, checkUpdates: true });
   if (cmd === "get_autostart") return Promise.resolve(false);
+  if (cmd === "app_version") return Promise.resolve("0.1.0");
+  if (cmd === "check_update") return Promise.resolve({ current: "0.1.0", latest: "0.2.0", available: true, notes: "", pageUrl: "", installerUrl: "https://x", installerName: "Zcopier_0.2.0_x64-setup.exe" });
   if (cmd === "shell_status") return Promise.resolve({ dllFound: true, installed: false, dllPath: "" });
   if (cmd.startsWith("pick_")) return Promise.resolve(cmd === "pick_folder" ? null : []);
   return Promise.resolve(true);

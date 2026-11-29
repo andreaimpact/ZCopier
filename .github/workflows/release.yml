@@ -1,0 +1,118 @@
+name: Release
+
+# Publishes a Zcopier release (installer + portable zip) that the app finds with
+# "Cerca aggiornamenti". Runs by hand (Actions -> Release -> Run workflow) and,
+# with the next patch version, when a BetterCopy update pull request is merged.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versione, per esempio 0.2.0 (vuoto: la patch successiva)"
+        required: false
+        default: ""
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'bettercopy/update')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Choose the version
+        id: ver
+        shell: pwsh
+        run: |
+          $conf = Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $current = [version]$conf.version
+          $wanted = "${{ inputs.version }}".Trim().TrimStart('v')
+          if ($wanted) {
+            $next = [version]$wanted
+          } else {
+            $next = [version]::new($current.Major, $current.Minor, $current.Build + 1)
+          }
+          if ($next -le $current) {
+            # A release of the current version does not exist yet: publish it as is.
+            if ($next -ne $current -or (git tag --list "v$current")) { throw "La versione $next non è successiva a $current" }
+          }
+          $v = "$($next.Major).$($next.Minor).$($next.Build)"
+          if (git tag --list "v$v") { throw "Il tag v$v esiste già" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Versione: $current -> $v"
+
+      - name: Write the version into the project
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          $c = Get-Content Cargo.toml -Raw
+          $c = $c -replace '(?m)(\[workspace\.package\][^\[]*?version\s*=\s*")[^"]*(")', "`${1}$env:V`${2}"
+          Set-Content Cargo.toml $c -NoNewline
+          $t = Get-Content app/src-tauri/tauri.conf.json -Raw
+          $t = $t -replace '("version"\s*:\s*")[^"]*(")', "`${1}$env:V`${2}"
+          Set-Content app/src-tauri/tauri.conf.json $t -NoNewline
+          cargo update --workspace
+          git diff --stat
+
+      - name: Test
+        run: cargo test --workspace --exclude zcopier_shell
+
+      - name: Build release
+        run: cargo build --release --workspace
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build installer (NSIS)
+        working-directory: app/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config tauri.installer.conf.json
+
+      - name: Package portable zip
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          $out = "dist/Zcopier"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item target/release/zcopier.exe, target/release/zcopier_shell.dll $out
+          Copy-Item scripts/install.ps1, scripts/uninstall.ps1 $out
+          Copy-Item README.md $out/LEGGIMI.md
+          Copy-Item LICENSE, LICENSE-BetterCopy $out
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/Zcopier-portable-$env:V.zip"
+
+      - name: Commit, tag and publish
+        shell: pwsh
+        env:
+          V: ${{ steps.ver.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock app/src-tauri/tauri.conf.json
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) { git commit -m "Zcopier $env:V" }
+          git tag "v$env:V"
+          git push origin HEAD:main "v$env:V"
+          $rev = (Select-String -Path crates/zcopier_core/Cargo.toml -Pattern 'rev = "([0-9a-f]{40})"').Matches[0].Groups[1].Value
+          $notes = "Motore BetterCopy: [``$($rev.Substring(0,7))``](https://github.com/articulite/BetterCopy/commit/$rev)"
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          gh release create "v$env:V" $setup.FullName "dist/Zcopier-portable-$env:V.zip" `
+            --title "Zcopier $env:V" --notes "$notes" --generate-notes

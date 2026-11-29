@@ -35,6 +35,10 @@ copia in parallelo con concorrenza regolata in automatico sul tipo di disco
 - **Area di notifica**: chiudendo la finestra Zcopier resta nell'area di notifica (opzione),
   con menu Apri / Pausa coda / Esci e avanzamento nel tooltip. Opzione per avviarlo con Windows.
 
+- **Aggiornamenti**: all'avvio (opzione) e da ⚙ Impostazioni → *Cerca aggiornamenti* Zcopier controlla
+  le release su GitHub; se c'è una versione nuova compare un avviso con **Installa**, che scarica
+  l'installer, chiude Zcopier e lo avvia.
+
 ## Integrazione con Esplora risorse
 
 Le voci dirette (**… con Zcopier**) avviano il job subito, anche se un altro è in corso.
@@ -96,7 +100,12 @@ cargo build --release --workspace   # target\release\zcopier.exe e zcopier_shell
 Profiler dei dischi e scansione dei file arrivano direttamente da BetterCopy come dipendenza Cargo
 fissata a un commit; il motore di copia vero e proprio è la versione di Zcopier (con pausa e conflitti).
 Ogni giorno un workflow controlla BetterCopy e, se il motore è cambiato, apre una PR di aggiornamento
-con l'elenco delle modifiche e la CI Windows. Dettagli in [UPSTREAM.md](UPSTREAM.md).
+con l'elenco delle modifiche e la CI Windows. Quando la PR viene unita parte da sola una nuova release
+(versione patch successiva), che l'app trova con *Cerca aggiornamenti*. Dettagli in [UPSTREAM.md](UPSTREAM.md).
+
+Una release si pubblica anche a mano: *Actions → Release → Run workflow*, con la versione voluta
+(vuoto = patch successiva). Il workflow aggiorna la versione nel progetto, compila, crea il tag
+e pubblica installer e zip portabile.
 
 ## Note
 

@@ -290,3 +290,13 @@ body.compact > main { display: none !important; }
 .ib:disabled { opacity: 0.35; cursor: default; }
 .ib svg { width: 15px; height: 15px; }
 .ib.danger { color: var(--danger); }
+
+/* ------------------------------------------------------------ update banner */
+.update-banner {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 8px 12px 0; padding: 6px 8px 6px 12px;
+  background: var(--accent-soft); border: 1px solid var(--line); border-radius: 8px; font-size: 13px;
+}
+.update-banner[hidden] { display: none; }
+.update-banner > span { flex: 1; min-width: 160px; }
+body.compact .update-banner { margin: 8px 10px 0; font-size: 12px; }
