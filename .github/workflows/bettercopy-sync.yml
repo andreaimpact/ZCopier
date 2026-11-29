@@ -1,0 +1,76 @@
+name: BetterCopy sync
+
+# Every day, check upstream BetterCopy for new engine commits. When there are some,
+# bump the pinned revision of better_copy_core, open (or update) a pull request that
+# lists the upstream changes, and run the Windows build on it.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream ref to sync to (default: upstream default branch)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: bettercopy-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: bettercopy/update
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream and bump the pin
+        id: sync
+        env:
+          SYNC_BODY: ${{ runner.temp }}/bettercopy-sync.md
+        run: scripts/bettercopy-sync.sh "${{ inputs.ref || 'HEAD' }}"
+
+      - name: Open or update the pull request
+        id: pr
+        if: steps.sync.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: ${{ env.BRANCH }}
+          delete-branch: true
+          commit-message: |
+            Motore BetterCopy: aggiorna a ${{ steps.sync.outputs.new_rev }}
+
+            Upstream: https://github.com/articulite/BetterCopy/compare/${{ steps.sync.outputs.old_rev }}...${{ steps.sync.outputs.new_rev }}
+          title: "Motore BetterCopy: aggiornamento a ${{ steps.sync.outputs.new_rev }}"
+          body-path: ${{ runner.temp }}/bettercopy-sync.md
+          labels: |
+            bettercopy
+            ${{ steps.sync.outputs.engine_changed == 'true' && 'engine-port-needed' || '' }}
+          add-paths: |
+            crates/zcopier_core/Cargo.toml
+            Cargo.lock
+
+      # Pushes made with GITHUB_TOKEN do not start other workflows; a dispatch does,
+      # and its checks appear on the pull request's commit.
+      - name: Run the Windows build on the update branch
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run windows.yml --ref "$BRANCH"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "Pin: ${{ steps.sync.outputs.old_rev }} -> ${{ steps.sync.outputs.new_rev }}"
+            echo "Nuovi commit del motore: ${{ steps.sync.outputs.changed }}"
+            echo "engine.rs da portare: ${{ steps.sync.outputs.engine_changed }}"
+            if [ -n "${{ steps.pr.outputs.pull-request-url }}" ]; then echo "PR: ${{ steps.pr.outputs.pull-request-url }}"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
