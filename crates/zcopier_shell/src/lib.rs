@@ -661,25 +661,32 @@ impl IContextMenu_Impl for Extension_Impl {
         let mut st = self.state.borrow_mut();
         st.commands.clear();
         let max = idcmdlast.saturating_sub(idcmdfirst) + 1;
-        if max < MAX_ITEMS && uflags & CMF_DEFAULTONLY == 0 {
+        // "Use Zcopier instead of Windows": a plain left drop (and the drop
+        // Explorer simulates for Ctrl+V) builds this same drag and drop menu
+        // without showing it and runs its default item. Depending on the
+        // Windows version the menu is asked for with CMF_DEFAULTONLY or as a
+        // full menu, so both paths must make the Zcopier item the default.
+        let default_op = if self.mode == Mode::DragDrop { default_drop_op(&st) } else { None };
+        unsafe {
+            if let Some(op) = default_op {
+                if uflags & CMF_DEFAULTONLY != 0 || max < MAX_ITEMS {
+                    if max < 1 {
+                        return menu_result(0);
+                    }
+                    let c = cmd(op, Pos::Now);
+                    let label = wide(c.label(false));
+                    let id = idcmdfirst;
+                    InsertMenuW(hmenu, indexmenu, MF_BYPOSITION | MF_STRING, id as usize, PCWSTR(label.as_ptr()))?;
+                    let _ = SetMenuDefaultItem(hmenu, id, 0);
+                    st.commands.push(c);
+                    return menu_result(1);
+                }
+            }
+        }
+        if max < MAX_ITEMS || uflags & CMF_DEFAULTONLY != 0 {
             return menu_result(0);
         }
         unsafe {
-            if uflags & CMF_DEFAULTONLY != 0 {
-                // Plain drag and drop / Ctrl+V: Explorer runs only the default
-                // item, so Zcopier takes over when the user chose it as default.
-                if self.mode != Mode::DragDrop || max < 1 {
-                    return menu_result(0);
-                }
-                let Some(op) = default_drop_op(&st) else { return menu_result(0) };
-                let c = cmd(op, Pos::Now);
-                let label = wide(c.label(false));
-                let id = idcmdfirst;
-                InsertMenuW(hmenu, indexmenu, MF_BYPOSITION | MF_STRING, id as usize, PCWSTR(label.as_ptr()))?;
-                let _ = SetMenuDefaultItem(hmenu, id, 0);
-                st.commands.push(c);
-                return menu_result(1);
-            }
             match self.mode {
                 Mode::DragDrop => {
                     if st.files.is_empty() || st.folder.is_none() {
@@ -698,6 +705,12 @@ impl IContextMenu_Impl for Extension_Impl {
                     ];
                     let pos = insert_block(hmenu, indexmenu, &direct, &groups, &mut st, idcmdfirst, false)?;
                     InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null())?;
+                    if let Some(op) = default_op {
+                        // Bold in the right-drag menu, and what a plain drop runs.
+                        if let Some(i) = st.commands.iter().position(|c| *c == cmd(op, Pos::Now)) {
+                            let _ = SetMenuDefaultItem(hmenu, idcmdfirst + i as u32, 0);
+                        }
+                    }
                 }
                 Mode::ContextMenu if st.files.is_empty() => {
                     // Folder background: paste.

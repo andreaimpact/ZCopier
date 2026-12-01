@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Fixed: with "Use Zcopier instead of Windows" on, a plain drag and drop (and Ctrl+V) in Explorer still used the Windows copy; Zcopier's item is now the default of the drag and drop menu Explorer builds for a plain drop.
+
 ## [0.1.1] - 2026-11-29
 
 - Added: dark theme with a mint accent; Settings → Theme picks Automatic (follows Windows), Light or Dark.

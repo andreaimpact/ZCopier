@@ -199,9 +199,27 @@ fn default_handler_takes_plain_drop() {
         let _ = DestroyMenu(menu);
         (count, default, verb)
     };
+    // Full drag and drop menu, as some Windows versions build it for a plain
+    // drop: returns the verb of the default item, if it is one of Zcopier's.
+    let full = |flag: &str| unsafe {
+        reg(&["add", key, "/v", "DefaultHandler", "/t", "REG_DWORD", "/d", flag, "/f"]);
+        let ext = extension(m, CLSID_DRAG_DROP);
+        let target = pidl(&dir);
+        ext.Initialize(Some(target), &data_object(&file), HKEY::default()).unwrap();
+        ILFree(Some(target));
+        let menu = CreatePopupMenu().unwrap();
+        let cm: IContextMenu = ext.cast().unwrap();
+        cm.QueryContextMenu(menu, 0, 100, 0x7fff, 0).unwrap();
+        let default = GetMenuDefaultItem(menu, 0, GET_MENU_DEFAULT_ITEM_FLAGS(0));
+        let verb = if default != u32::MAX { verb_of(&cm, (default - 100) as usize) } else { String::new() };
+        let _ = DestroyMenu(menu);
+        verb
+    };
 
     let off = query("0");
     let on = query("1");
+    let full_off = full("0");
+    let full_on = full("1");
     reg(&["delete", key, "/v", "DefaultHandler", "/f"]);
     let _ = std::fs::remove_dir_all(&base);
 
@@ -211,4 +229,6 @@ fn default_handler_takes_plain_drop() {
     // Same drive and no modifier keys: a move, like Explorer (unless the data
     // object says it was a copy).
     assert!(on.2 == "zcopier.movehere" || on.2 == "zcopier.copyhere", "{}", on.2);
+    assert_eq!(full_off, "", "switched off: Windows keeps the default");
+    assert_eq!(full_on, on.2, "full menu: the same Zcopier item is the default");
 }
