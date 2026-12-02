@@ -649,6 +649,7 @@ $("#btn-settings").onclick = async () => {
   $("#set-parallel").value = String(s.maxParallel);
   $("#set-tray").checked = s.closeToTray;
   $("#set-by-disk").checked = !!s.parallelByDisk;
+  $("#set-start-compact").checked = !!s.startCompact;
   settingsCache = s;
   $("#set-autostart").checked = await invoke("get_autostart");
   $("#set-default").checked = await invoke("get_default_handler");
@@ -668,6 +669,7 @@ async function saveSettings(e) {
       maxParallel: Number($("#set-parallel").value),
       closeToTray: $("#set-tray").checked,
       parallelByDisk: $("#set-by-disk").checked,
+      startCompact: $("#set-start-compact").checked,
       checkUpdates: $("#set-updates").checked,
       language: $("#set-language").value,
       theme: $("#set-theme").value,
@@ -683,6 +685,7 @@ $("#set-conflict").onchange = saveSettings;
 $("#set-parallel").onchange = saveSettings;
 $("#set-tray").onchange = saveSettings;
 $("#set-by-disk").onchange = saveSettings;
+$("#set-start-compact").onchange = saveSettings;
 $("#set-updates").onchange = saveSettings;
 $("#set-theme").onchange = (e) => {
   applyTheme(e.target.value);
@@ -809,7 +812,8 @@ refresh();
 invoke("get_settings").then((s) => {
   settingsCache = s;
   if (!(!tauri && urlTheme)) applyTheme(s.theme);
-  if (s.compact) setCompact(true, false);
+  // "Start in compact view" wins; otherwise the window opens in the view used last.
+  if (s.startCompact || s.compact) setCompact(true, false);
   if (s.checkUpdates !== false) setTimeout(() => checkUpdate(false), 8000);
 });
 
@@ -827,7 +831,7 @@ function fakeInvoke(cmd) {
     });
   }
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, checkUpdates: true, language: "auto", theme: "auto" });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto" });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "app_version") return Promise.resolve("0.1.0");
   if (cmd === "check_update") return Promise.resolve({ current: "0.1.0", latest: "0.2.0", available: true, notes: "", pageUrl: "", installerUrl: "https://x", installerName: "Zcopier_0.2.0_x64-setup.exe" });
