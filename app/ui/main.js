@@ -94,6 +94,7 @@ function fillConflictSelect(sel, value) {
 const rows = new Map(); // id -> <li>
 
 function render() {
+  sampleSpeeds(queue.jobs.some((j) => UNFINISHED.includes(j.status)));
   const list = $("#jobs");
   const ids = new Set(queue.jobs.map((j) => j.id));
   for (const [id, el] of rows) {
@@ -143,11 +144,123 @@ function renderQueuePanel(busy) {
   panel.classList.toggle("paused", !!q.paused);
   const p = busy ? (q.overall || 0) * 100 : 100;
   $("#overall-fill").style.width = `${p.toFixed(1)}%`;
+  drawGraph($("#overall-fill").parentElement, "queue", q.bytesDone, q.totalBytes, !!q.paused);
   $("#q-pct").textContent = busy ? fmtPct(p) : t("Complete");
   $("#q-bytes").textContent = busy && q.totalBytes ? t(q.etaPartial ? "{done} of {total} so far" : "{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }) : "";
   $("#q-speed").textContent = busy && q.bytesPerSec > 0 ? `${fmtBytes(q.bytesPerSec)}/s` : "";
   $("#q-elapsed").textContent = q.elapsedSecs != null ? t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }) : "";
   $("#q-eta").textContent = busy && q.etaSecs != null ? t(q.etaPartial ? "at least {time} left" : "{time} left", { time: fmtTime(q.etaSecs) }) : "";
+}
+
+// ------------------------------------------------------------ speed graph
+
+// The speed is plotted against the bytes copied, so the graph lines up with the
+// bar it sits in. Each history keeps at most GRAPH_BUCKETS buckets of a fixed
+// byte width; when the bytes outgrow them, neighbors merge and the width doubles,
+// so memory stays the same however long the copy is. It is all sampled here from
+// the queue updates the UI already gets: the engine does no extra work.
+const GRAPH_BUCKETS = 120;
+const histories = new Map(); // job id, or "queue" -> history
+
+function graphOn() {
+  return settingsCache.speedGraph !== false;
+}
+
+function graphSample(key, done, total, speed) {
+  let h = histories.get(key);
+  if (!h || done < h.last) {
+    h = { width: 0, sum: [], n: [], last: 0 };
+    histories.set(key, h);
+  }
+  if (!(total > 0)) return;
+  if (!h.width) h.width = Math.max(1, total / GRAPH_BUCKETS);
+  while (done >= h.width * GRAPH_BUCKETS) {
+    const sum = [], n = [];
+    for (let i = 0; i < GRAPH_BUCKETS; i++) {
+      sum[i >> 1] = (sum[i >> 1] || 0) + (h.sum[i] || 0);
+      n[i >> 1] = (n[i >> 1] || 0) + (h.n[i] || 0);
+    }
+    h.sum = sum;
+    h.n = n;
+    h.width *= 2;
+  }
+  h.last = done;
+  if (speed > 0) {
+    const i = Math.floor(done / h.width);
+    h.sum[i] = (h.sum[i] || 0) + speed;
+    h.n[i] = (h.n[i] || 0) + 1;
+  }
+}
+
+/// Records one sample per running job and for the whole queue.
+function sampleSpeeds(busy) {
+  const keep = new Set();
+  if (graphOn()) {
+    for (const j of queue.jobs) {
+      if (j.status !== "running" && j.status !== "paused") continue;
+      keep.add(j.id);
+      if (j.status === "running" && j.phase === "copying") graphSample(j.id, j.bytesDone, j.totalBytes, j.bytesPerSec);
+    }
+    if (busy) {
+      keep.add("queue");
+      if (!queue.paused) graphSample("queue", queue.bytesDone, queue.totalBytes, queue.bytesPerSec);
+    }
+  }
+  for (const k of histories.keys()) if (!keep.has(k)) histories.delete(k);
+}
+
+/// Turns a .progress bar into a graph (or back) and draws the history in it.
+function drawGraph(bar, key, done, total, paused) {
+  const h = graphOn() && total > 0 ? histories.get(key) : null;
+  bar.classList.toggle("graph", !!h);
+  let canvas = bar.querySelector("canvas");
+  if (!h) {
+    if (canvas) canvas.remove();
+    return;
+  }
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    bar.append(canvas);
+  }
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(bar.clientWidth * dpr), H = Math.round(bar.clientHeight * dpr);
+  if (!W || !H) return;
+  if (canvas.width !== W) canvas.width = W;
+  if (canvas.height !== H) canvas.height = H;
+  const g = canvas.getContext("2d");
+  g.clearRect(0, 0, W, H);
+
+  const pts = [];
+  let max = 0;
+  for (let i = 0; i < h.sum.length; i++) {
+    if (!h.n[i]) continue;
+    const v = h.sum[i] / h.n[i];
+    max = Math.max(max, v);
+    pts.push([Math.min(done, (i + 0.5) * h.width) / total * W, v]);
+  }
+  if (!pts.length) return;
+  // Run the line from the start of the bar to where the fill ends.
+  pts.unshift([0, pts[0][1]]);
+  pts.push([Math.min(1, done / total) * W, pts[pts.length - 1][1]]);
+  const top = 3 * dpr;
+  const y = (v) => H - (v / (max * 1.12)) * (H - top);
+  const color = getComputedStyle(bar).getPropertyValue(paused ? "--warn" : "--accent").trim();
+  g.beginPath();
+  g.moveTo(pts[0][0], H);
+  for (const [x, v] of pts) g.lineTo(x, y(v));
+  g.lineTo(pts[pts.length - 1][0], H);
+  g.closePath();
+  g.globalAlpha = 0.28;
+  g.fillStyle = color;
+  g.fill();
+  g.globalAlpha = 1;
+  g.beginPath();
+  pts.forEach(([x, v], i) => (i ? g.lineTo(x, y(v)) : g.moveTo(x, y(v))));
+  g.lineWidth = 1.5 * dpr;
+  g.lineJoin = "round";
+  g.strokeStyle = color;
+  g.stroke();
 }
 
 // ------------------------------------------------------------ icons
@@ -227,6 +340,7 @@ function renderMini() {
     const p = pct(j.bytesDone, j.totalBytes);
     const scanning = j.phase === "scanning";
     $("#mini-job-fill").style.width = scanning ? "0" : `${p.toFixed(1)}%`;
+    drawGraph($("#mini-job-fill").parentElement, j.id, j.bytesDone, j.totalBytes, j.status === "paused");
     $("#mini-job-pct").textContent = j.totalBytes ? fmtPct(p) : scanning ? t("Scanning…") : "";
     const jm = [];
     if (j.question) jm.push(t("Waiting for an answer"));
@@ -377,6 +491,7 @@ function updateRow(el, job, index) {
 
   const jobPct = s === "done" ? 100 : pct(job.bytesDone, job.totalBytes);
   el.querySelector(".job-fill").style.width = `${jobPct.toFixed(1)}%`;
+  drawGraph(el.querySelector(".job-fill").parentElement, job.id, job.bytesDone, job.totalBytes, s === "paused");
   const measured = job.totalBytes > 0 || s === "done";
   el.querySelector(".job-pct").textContent = measured ? fmtPct(jobPct) : "";
   // The file bar only means something while bytes are moving.
@@ -656,6 +771,7 @@ $("#btn-settings").onclick = async () => {
   $("#set-updates").checked = s.checkUpdates !== false;
   $("#set-language").value = s.language || "auto";
   $("#set-theme").value = s.theme || "auto";
+  $("#set-graph").checked = s.speedGraph !== false;
   showUpdateStatus();
   $("#dlg-settings").showModal();
   showShellStatus();
@@ -673,6 +789,7 @@ async function saveSettings(e) {
       checkUpdates: $("#set-updates").checked,
       language: $("#set-language").value,
       theme: $("#set-theme").value,
+      speedGraph: $("#set-graph").checked,
     });
   }
   try {
@@ -687,6 +804,10 @@ $("#set-tray").onchange = saveSettings;
 $("#set-by-disk").onchange = saveSettings;
 $("#set-start-compact").onchange = saveSettings;
 $("#set-updates").onchange = saveSettings;
+$("#set-graph").onchange = (e) => {
+  saveSettings(e);
+  render();
+};
 $("#set-theme").onchange = (e) => {
   applyTheme(e.target.value);
   saveSettings(e);
@@ -809,6 +930,7 @@ if (tauri) {
 }
 
 refresh();
+if (!tauri) setInterval(refresh, 250); // the preview has no queue events
 invoke("get_settings").then((s) => {
   settingsCache = s;
   if (!(!tauri && urlTheme)) applyTheme(s.theme);
@@ -819,19 +941,64 @@ invoke("get_settings").then((s) => {
 
 // ------------------------------------------------------------ browser preview
 
-function fakeInvoke(cmd) {
-  if (cmd === "get_queue") {
-    return Promise.resolve({
-      version: 1, paused: false, maxParallel: 1, overall: 0.42, totalBytes: 7.3e9, bytesDone: 3.1e9, bytesPerSec: 412e6, etaSecs: 11, etaPartial: true, elapsedSecs: 83,
-      jobs: [
-        { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", currentBytes: 31e6, currentSize: 48e6, elapsedSecs: 83, bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
-        { id: 2, kind: "move", sources: ["D:\\Download\\iso"], dest: "F:\\Archivio", conflict: "ask", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
-        { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", elapsedSecs: 4, bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
-      ],
-    });
+// Simulated speed for the preview: the first job moves on with a speed that
+// changes over time, and the graph starts already filled up to 42%.
+// (A function, not a const: the first refresh runs before this part of the file.)
+function fakeSimState() {
+  return (fakeSimState.s ||= { t: 0, done: 0, speed: 0, at: 0 });
+}
+function fakeSpeed(t) {
+  const slow = t % 17 > 9 && t % 17 < 11; // a run of small files
+  return Math.max(30e6, (slow ? 140e6 : 390e6) + 80e6 * Math.sin(t / 2.3) + 35e6 * Math.sin(t * 1.7) + 20e6 * Math.sin(t * 5.1));
+}
+function fakeStep(dt) {
+  const fakeSim = fakeSimState();
+  fakeSim.t += dt;
+  fakeSim.speed = fakeSpeed(fakeSim.t);
+  fakeSim.done = Math.min(7.2e9, fakeSim.done + fakeSim.speed * dt);
+  if (fakeSim.done >= 7.2e9) fakeSim.done = 0; // start over
+}
+function fakeQueue() {
+  const fakeSim = fakeSimState();
+  if (!fakeSim.at) {
+    while (fakeSim.done < 3.1e9) {
+      fakeStep(0.25);
+      graphSample(1, fakeSim.done, 7.2e9, fakeSim.speed);
+      graphSample("queue", fakeSim.done, 7.3e9, fakeSim.speed);
+    }
+  } else {
+    fakeStep(Math.min(1, (performance.now() - fakeSim.at) / 1000));
   }
+  fakeSim.at = performance.now();
+  const q = fakeQueueStatic();
+  const j = q.jobs[0];
+  j.bytesDone = q.bytesDone = fakeSim.done;
+  j.bytesPerSec = q.bytesPerSec = fakeSim.speed;
+  q.overall = fakeSim.done / q.totalBytes;
+  j.etaSecs = q.etaSecs = Math.round((7.2e9 - fakeSim.done) / fakeSim.speed);
+  j.elapsedSecs = q.elapsedSecs = Math.round(fakeSim.t);
+  return q;
+}
+
+function fakeInvoke(cmd) {
+  if (cmd === "get_queue") return Promise.resolve(fakeQueue());
+  return fakeInvokeRest(cmd);
+}
+
+function fakeQueueStatic() {
+  return {
+    version: 1, paused: false, maxParallel: 1, overall: 0.42, totalBytes: 7.3e9, bytesDone: 3.1e9, bytesPerSec: 412e6, etaSecs: 11, etaPartial: true, elapsedSecs: 83,
+    jobs: [
+      { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", currentBytes: 31e6, currentSize: 48e6, elapsedSecs: 83, bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
+      { id: 2, kind: "move", sources: ["D:\\Download\\iso"], dest: "F:\\Archivio", conflict: "ask", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
+      { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", elapsedSecs: 4, bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
+    ],
+  };
+}
+
+function fakeInvokeRest(cmd) {
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto" });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "app_version") return Promise.resolve("0.1.0");
   if (cmd === "check_update") return Promise.resolve({ current: "0.1.0", latest: "0.2.0", available: true, notes: "", pageUrl: "", installerUrl: "https://x", installerName: "Zcopier_0.2.0_x64-setup.exe" });
