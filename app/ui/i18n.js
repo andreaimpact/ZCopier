@@ -58,6 +58,7 @@ const TRANSLATIONS = {
       "Startup and closing": "Avvio e chiusura",
       "Start Zcopier with Windows (minimized to the notification area)": "Avvia Zcopier con Windows (ridotto nell'area di notifica)",
       "Start in compact view": "Avvia nella vista compatta",
+      "Show the transfer speed as a graph behind the progress bars": "Mostra la velocità di trasferimento come grafico dietro le barre di avanzamento",
       "Closing the window keeps Zcopier in the notification area instead of exiting": "Chiudendo la finestra, riducila nell'area di notifica invece di uscire",
       "File Explorer": "Esplora risorse",
       "Checking…": "Controllo in corso…",
