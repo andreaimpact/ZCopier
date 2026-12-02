@@ -57,6 +57,7 @@ const TRANSLATIONS = {
       "Start jobs on disks not already in use right away, in parallel": "Avvia subito, in parallelo, i job su dischi diversi da quelli già in uso",
       "Startup and closing": "Avvio e chiusura",
       "Start Zcopier with Windows (minimized to the notification area)": "Avvia Zcopier con Windows (ridotto nell'area di notifica)",
+      "Start in compact view": "Avvia nella vista compatta",
       "Closing the window keeps Zcopier in the notification area instead of exiting": "Chiudendo la finestra, riducila nell'area di notifica invece di uscire",
       "File Explorer": "Esplora risorse",
       "Checking…": "Controllo in corso…",
