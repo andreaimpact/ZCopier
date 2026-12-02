@@ -6,6 +6,7 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Added: Settings → "Start in compact view" opens Zcopier in the compact view at every start (including from the File Explorer menu, drag and drop and Windows startup); off by default, the window keeps opening in the view used last.
 - Fixed: with "Use Zcopier instead of Windows" on, a plain drag and drop (and Ctrl+V) in Explorer still used the Windows copy; Zcopier's item is now the default of the drag and drop menu Explorer builds for a plain drop.
 
 ## [0.1.1] - 2026-11-29
