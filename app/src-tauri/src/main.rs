@@ -33,6 +33,8 @@ struct Settings {
     parallel_by_disk: bool,
     /// The small window: whole-queue bar, current job, collapsible queue.
     compact: bool,
+    /// Always open in the compact view, whatever view was used last.
+    start_compact: bool,
     /// Look for a new Zcopier release when the app starts.
     check_updates: bool,
     /// Interface language: "auto" (Windows display language), "en" or "it".
@@ -43,7 +45,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, check_updates: true, language: "auto".into(), theme: "auto".into() }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into() }
     }
 }
 
