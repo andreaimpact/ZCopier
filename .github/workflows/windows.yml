@@ -60,14 +60,21 @@ jobs:
           # Keep the DLL loaded in another process, as Explorer does.
           $holderScript = Join-Path $env:RUNNER_TEMP "hold-dll.ps1"
           @'
-          param($path)
+          param($path, $ready)
           Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern System.IntPtr LoadLibraryW(string p);'
           if ([W.K]::LoadLibraryW($path) -eq [System.IntPtr]::Zero) { exit 1 }
+          Set-Content $ready "loaded"
           Start-Sleep 120
           '@ | Set-Content $holderScript
-          $holder = Start-Process pwsh -PassThru -ArgumentList "-NoProfile", "-File", $holderScript, $dll.FullName
-          Start-Sleep 5
-          if ($holder.HasExited) { throw "The test process did not load the DLL" }
+          # Wait until the DLL is really loaded: a fixed pause let the reinstall
+          # run before a slow-starting holder had loaded it.
+          $ready = Join-Path $env:RUNNER_TEMP "hold-dll.ready"
+          Remove-Item $ready -ErrorAction SilentlyContinue
+          $holder = Start-Process pwsh -PassThru -ArgumentList "-NoProfile", "-File", $holderScript, $dll.FullName, $ready
+          $wait = [Diagnostics.Stopwatch]::StartNew()
+          while (-not (Test-Path $ready) -and -not $holder.HasExited -and $wait.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 200 }
+          if (-not (Test-Path $ready)) { throw "The test process did not load the DLL" }
+          Write-Host "DLL loaded by the test process after $($wait.Elapsed.TotalSeconds) s"
           $before = (Get-Item $dll.FullName).LastWriteTimeUtc
           (Get-Item $dll.FullName).LastWriteTimeUtc = [datetime]::UtcNow.AddDays(-1) # mark the old copy
           $sw = [Diagnostics.Stopwatch]::StartNew()
