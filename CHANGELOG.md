@@ -6,6 +6,7 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Added: speed graph behind the progress bars (whole queue and running jobs in the full view, current job in the compact view), plotted against the bytes copied so it lines up with the bar; Settings → "Show the transfer speed as a graph behind the progress bars" turns it off (on by default).
 - Added: Settings → "Start in compact view" opens Zcopier in the compact view at every start (including from the File Explorer menu, drag and drop and Windows startup); off by default, the window keeps opening in the view used last.
 - Fixed: with "Use Zcopier instead of Windows" on, a plain drag and drop (and Ctrl+V) in Explorer still used the Windows copy; Zcopier's item is now the default of the drag and drop menu Explorer builds for a plain drop.
 

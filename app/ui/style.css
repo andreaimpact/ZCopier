@@ -330,3 +330,17 @@ body.compact .update-banner { margin: 8px 10px 0; font-size: 12px; }
 [data-theme="dark"] .chip.paused, [data-theme="dark"] .chip.held { border-color: rgba(242, 179, 91, 0.35); }
 [data-theme="dark"] dialog { box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); }
 [data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+
+/* ------------------------------------------------------------ speed graph */
+/* main.js adds .graph to a bar while it has a speed history and draws it in a
+   <canvas>; the fill becomes a soft band with a solid base line. Placed last and
+   prefixed with [data-theme] so it wins over the plain and dark bar colors. */
+.progress.graph { position: relative; height: 26px; border-radius: 6px; flex: 1; }
+.qpanel .progress.graph { height: 34px; }
+.mini .progress.graph { height: 22px; }
+.progress.graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+[data-theme] .progress.graph .fill { background: var(--accent-soft); border-radius: 0; transition: none; box-shadow: inset 0 -2px 0 var(--accent); }
+[data-theme] .job.paused .progress.graph .fill,
+[data-theme] .qpanel.paused .progress.graph .fill,
+[data-theme] #mini-job.paused .progress.graph .fill { background: var(--warn-soft); box-shadow: inset 0 -2px 0 var(--warn); }
+[data-theme] #mini-job:not(.paused) .progress.graph .fill { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
