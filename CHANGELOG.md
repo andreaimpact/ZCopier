@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 - Added: Settings → "When the copy finishes": when the queue has finished its work Zcopier shows a notification (default), opens its window or does nothing; when some files could not be transferred it opens the window (default) or shows a notification, never nothing (#9).
 
 ## [0.2.0] - 2026-12-02
