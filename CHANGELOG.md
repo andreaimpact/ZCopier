@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Added: Settings → "When the copy finishes": when the queue has finished its work Zcopier shows a notification (default), opens its window or does nothing; when some files could not be transferred it opens the window (default) or shows a notification, never nothing (#9).
+
 ## [0.2.0] - 2026-12-02
 
 - Added: speed graph behind the progress bars (whole queue and running jobs in the full view, current job in the compact view), plotted against the bytes copied so it lines up with the bar; Settings → "Show the transfer speed as a graph behind the progress bars" turns it off (on by default).

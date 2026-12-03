@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chart;
+mod finish;
 mod shell;
 #[cfg(windows)]
 mod thumb;
@@ -21,6 +22,8 @@ use zcopier_core::i18n::{self, tr};
 use zcopier_core::jobfile::{parse_args, JobRequest};
 use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobKind, JobSpec, JobStatus, Position, QueueView};
 use zcopier_core::queue::{Executor, Queue};
+
+use finish::FinishAction;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -43,11 +46,15 @@ struct Settings {
     theme: String,
     /// Draw the transfer speed as a graph behind the progress bars.
     speed_graph: bool,
+    /// What to do when the queue has finished its work.
+    on_finish: FinishAction,
+    /// The same when some files could not be transferred ("nothing" counts as "notify").
+    on_finish_errors: FinishAction,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open }
     }
 }
 
@@ -498,6 +505,52 @@ impl Summary {
     }
 }
 
+/// True when the Zcopier window is on screen and has the focus.
+fn window_in_foreground(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window("main")
+        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+/// Title and text of the notification shown when a copy finishes.
+fn finish_message(r: &finish::Report) -> (String, String) {
+    let done = format!(
+        "{} job · {} {} · {}",
+        r.jobs,
+        r.files,
+        tr("files transferred", "file trasferiti"),
+        human_bytes(r.bytes as f64)
+    );
+    if r.failed_jobs > 0 {
+        let failed = format!("{} {}", r.failed_files, tr("files could not be transferred", "file non trasferiti"));
+        (tr("Copy finished with errors", "Copia terminata con errori").to_string(), format!("{failed}\n{done}"))
+    } else {
+        (tr("Copy finished", "Copia terminata").to_string(), done)
+    }
+}
+
+/// Opens the window or shows a notification, as chosen in Settings.
+fn on_copy_finished(app: &tauri::AppHandle, report: &finish::Report) {
+    let settings = app.state::<AppState>().settings();
+    match FinishAction::effective(settings.on_finish, settings.on_finish_errors, report) {
+        FinishAction::Open => {
+            let h = app.clone();
+            let _ = app.run_on_main_thread(move || bring_to_front(&h));
+        }
+        FinishAction::Notify if !window_in_foreground(app) => {
+            let (title, text) = finish_message(report);
+            #[cfg(windows)]
+            if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                let warning = report.failed_jobs > 0;
+                let _ = tray.with_inner_tray_icon(move |t| finish::notify(t.window_handle() as isize, &title, &text, warning));
+            }
+            #[cfg(not(windows))]
+            let _ = (title, text);
+        }
+        _ => {}
+    }
+}
+
 fn publish_chart(app: &tauri::AppHandle, data: Option<chart::ChartData>) {
     #[cfg(windows)]
     {
@@ -580,6 +633,7 @@ fn main() {
                 let mut samples: Vec<chart::Sample> = Vec::new();
                 let mut tick = 0u64;
                 let mut asked = false;
+                let mut finished = finish::Tracker::default();
                 loop {
                     thread::sleep(Duration::from_millis(250));
                     tick += 1;
@@ -611,6 +665,10 @@ fn main() {
                         let _ = handle.run_on_main_thread(move || bring_to_front(&h));
                     }
                     asked = asking;
+
+                    if let Some(report) = finished.observe(&snap) {
+                        on_copy_finished(&handle, &report);
+                    }
 
                     let summary = Summary::of(&snap);
                     let lang = i18n::get();
