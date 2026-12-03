@@ -1,0 +1,228 @@
+//! What Zcopier does when the queue has finished its work: bring the window
+//! to the front, show a notification from the notification area icon, or
+//! nothing. When some files could not be transferred, "nothing" is not
+//! allowed, so a failure is never silent.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use zcopier_core::model::{JobStatus, QueueView};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FinishAction {
+    /// Bring the Zcopier window to the front.
+    Open,
+    /// Show a notification from the notification area icon.
+    Notify,
+    /// Do nothing.
+    Nothing,
+}
+
+impl FinishAction {
+    /// The action to take for a copy that ended this way. With errors
+    /// "nothing" counts as "notify".
+    pub fn effective(on_finish: FinishAction, on_errors: FinishAction, report: &Report) -> FinishAction {
+        if report.failed_jobs > 0 {
+            match on_errors {
+                FinishAction::Nothing => FinishAction::Notify,
+                other => other,
+            }
+        } else {
+            on_finish
+        }
+    }
+}
+
+/// A copy that has just ended: the jobs that finished since the queue last
+/// had nothing to do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    pub jobs: usize,
+    /// Jobs with at least one file that could not be transferred.
+    pub failed_jobs: usize,
+    /// Files that could not be transferred.
+    pub failed_files: usize,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Watches queue snapshots and tells when the queue has finished its work.
+#[derive(Default)]
+pub struct Tracker {
+    started: bool,
+    /// Finished jobs already reported (or already finished at startup).
+    reported: HashSet<u64>,
+}
+
+fn is_busy(status: JobStatus) -> bool {
+    matches!(status, JobStatus::Queued | JobStatus::Running | JobStatus::Paused)
+}
+
+impl Tracker {
+    /// Feeds a snapshot. Returns a report the first time the queue has no
+    /// running, paused or waiting job left after some job finished. Held jobs
+    /// don't keep the copy open; a copy whose jobs were all cancelled gives
+    /// no report.
+    pub fn observe(&mut self, snap: &QueueView) -> Option<Report> {
+        // Forget jobs that went away (cleared) or run again (retry).
+        self.reported.retain(|id| snap.jobs.iter().any(|j| j.id == *id && j.status.is_finished()));
+        if !self.started {
+            self.started = true;
+            self.reported.extend(snap.jobs.iter().filter(|j| j.status.is_finished()).map(|j| j.id));
+            return None;
+        }
+        if snap.jobs.iter().any(|j| is_busy(j.status)) {
+            return None;
+        }
+        let mut report = Report::default();
+        let mut all_cancelled = true;
+        for j in snap.jobs.iter().filter(|j| j.status.is_finished()) {
+            if !self.reported.insert(j.id) {
+                continue;
+            }
+            report.jobs += 1;
+            report.files += j.files_done;
+            report.bytes += j.bytes_done;
+            if j.status == JobStatus::Failed {
+                report.failed_jobs += 1;
+                report.failed_files += j.failure_count.max(j.failures.len()).max(1);
+            }
+            if j.status != JobStatus::Cancelled {
+                all_cancelled = false;
+            }
+        }
+        (report.jobs > 0 && !all_cancelled).then_some(report)
+    }
+}
+
+/// Shows a notification from the tray icon (its window is `hwnd`). Windows
+/// shows it as a regular notification, also for the portable build, which has
+/// no Start menu shortcut.
+#[cfg(windows)]
+pub fn notify(hwnd: isize, title: &str, text: &str, warning: bool) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::{
+        Shell_NotifyIconW, NIF_INFO, NIIF_INFO, NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME, NIIF_WARNING, NIM_MODIFY,
+        NOTIFYICONDATAW,
+    };
+
+    fn copy(dst: &mut [u16], s: &str) {
+        let n = dst.len() - 1;
+        for (d, c) in dst.iter_mut().zip(s.encode_utf16().take(n)) {
+            *d = c;
+        }
+    }
+
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: HWND(hwnd as *mut _),
+        uFlags: NIF_INFO,
+        dwInfoFlags: (if warning { NIIF_WARNING } else { NIIF_INFO }) | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME,
+        ..Default::default()
+    };
+    copy(&mut nid.szInfoTitle, title);
+    copy(&mut nid.szInfo, text);
+    // The icon's id is private to the tray library; its window holds only
+    // our icon, so the first id Windows accepts is ours.
+    (1..=16).any(|id| {
+        nid.uID = id;
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid).as_bool() }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zcopier_core::model::{ConflictPolicy, FailureView, JobKind, JobView, Phase};
+
+    fn job(id: u64, status: JobStatus) -> JobView {
+        JobView {
+            id,
+            kind: JobKind::Copy,
+            sources: vec![],
+            dest: String::new(),
+            conflict: ConflictPolicy::Ask,
+            status,
+            phase: Phase::Waiting,
+            total_files: 0,
+            total_bytes: 0,
+            files_done: 2,
+            bytes_done: 100,
+            files_skipped: 0,
+            current: String::new(),
+            current_bytes: 0,
+            current_size: 0,
+            bytes_per_sec: 0.0,
+            eta_secs: None,
+            elapsed_secs: None,
+            failures: if status == JobStatus::Failed {
+                vec![FailureView { path: "x".into(), error: "e".into() }]
+            } else {
+                vec![]
+            },
+            failure_count: if status == JobStatus::Failed { 1 } else { 0 },
+            question: None,
+        }
+    }
+
+    fn snap(jobs: Vec<JobView>) -> QueueView {
+        QueueView {
+            version: 0,
+            paused: false,
+            max_parallel: 1,
+            jobs,
+            overall: None,
+            total_bytes: 0,
+            bytes_done: 0,
+            bytes_per_sec: 0.0,
+            eta_secs: None,
+            eta_partial: false,
+            elapsed_secs: None,
+        }
+    }
+
+    #[test]
+    fn reports_once_when_the_queue_empties() {
+        let mut t = Tracker::default();
+        assert_eq!(t.observe(&snap(vec![])), None);
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Running), job(2, JobStatus::Queued)])), None);
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Done), job(2, JobStatus::Running)])), None);
+        let r = t.observe(&snap(vec![job(1, JobStatus::Done), job(2, JobStatus::Done)])).unwrap();
+        assert_eq!((r.jobs, r.failed_jobs, r.files, r.bytes), (2, 0, 4, 200));
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Done), job(2, JobStatus::Done)])), None);
+        // A new copy reports only its own jobs.
+        let r = t.observe(&snap(vec![job(1, JobStatus::Done), job(2, JobStatus::Done), job(3, JobStatus::Failed)])).unwrap();
+        assert_eq!((r.jobs, r.failed_jobs, r.failed_files), (1, 1, 1));
+    }
+
+    #[test]
+    fn ignores_jobs_finished_before_startup_and_cancelled_copies() {
+        let mut t = Tracker::default();
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Done)])), None);
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Done)])), None);
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Done), job(2, JobStatus::Cancelled)])), None);
+        assert!(t.observe(&snap(vec![job(1, JobStatus::Done), job(3, JobStatus::Done), job(4, JobStatus::Held)])).is_some());
+    }
+
+    #[test]
+    fn a_retried_job_is_reported_again() {
+        let mut t = Tracker::default();
+        t.observe(&snap(vec![]));
+        assert!(t.observe(&snap(vec![job(1, JobStatus::Failed)])).is_some());
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Queued)])), None);
+        let r = t.observe(&snap(vec![job(1, JobStatus::Done)])).unwrap();
+        assert_eq!(r.failed_jobs, 0);
+    }
+
+    #[test]
+    fn errors_never_do_nothing() {
+        let ok = Report { jobs: 1, ..Default::default() };
+        let failed = Report { jobs: 1, failed_jobs: 1, failed_files: 3, ..Default::default() };
+        use FinishAction::*;
+        assert_eq!(FinishAction::effective(Nothing, Open, &ok), Nothing);
+        assert_eq!(FinishAction::effective(Nothing, Open, &failed), Open);
+        assert_eq!(FinishAction::effective(Open, Nothing, &failed), Notify);
+        assert_eq!(FinishAction::effective(Open, Notify, &failed), Notify);
+    }
+}

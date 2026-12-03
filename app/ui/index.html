@@ -157,6 +157,18 @@
         <option value="4">4</option>
       </select>
       <label class="check"><input type="checkbox" id="set-by-disk"> Start jobs on disks not already in use right away, in parallel</label>
+      <h3>When the copy finishes</h3>
+      <label class="field-label" for="set-finish">When all jobs are done</label>
+      <select id="set-finish">
+        <option value="notify">Show a notification</option>
+        <option value="open">Open Zcopier</option>
+        <option value="nothing">Do nothing</option>
+      </select>
+      <label class="field-label" for="set-finish-errors">When some files could not be transferred</label>
+      <select id="set-finish-errors">
+        <option value="open">Open Zcopier</option>
+        <option value="notify">Show a notification</option>
+      </select>
       <h3>Startup and closing</h3>
       <label class="check"><input type="checkbox" id="set-autostart"> Start Zcopier with Windows (minimized to the notification area)</label>
       <label class="check"><input type="checkbox" id="set-start-compact"> Start in compact view</label>

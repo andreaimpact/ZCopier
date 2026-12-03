@@ -772,6 +772,8 @@ $("#btn-settings").onclick = async () => {
   $("#set-language").value = s.language || "auto";
   $("#set-theme").value = s.theme || "auto";
   $("#set-graph").checked = s.speedGraph !== false;
+  $("#set-finish").value = s.onFinish || "notify";
+  $("#set-finish-errors").value = s.onFinishErrors === "notify" ? "notify" : "open";
   showUpdateStatus();
   $("#dlg-settings").showModal();
   showShellStatus();
@@ -790,6 +792,8 @@ async function saveSettings(e) {
       language: $("#set-language").value,
       theme: $("#set-theme").value,
       speedGraph: $("#set-graph").checked,
+      onFinish: $("#set-finish").value,
+      onFinishErrors: $("#set-finish-errors").value,
     });
   }
   try {
@@ -804,6 +808,8 @@ $("#set-tray").onchange = saveSettings;
 $("#set-by-disk").onchange = saveSettings;
 $("#set-start-compact").onchange = saveSettings;
 $("#set-updates").onchange = saveSettings;
+$("#set-finish").onchange = saveSettings;
+$("#set-finish-errors").onchange = saveSettings;
 $("#set-graph").onchange = (e) => {
   saveSettings(e);
   render();
@@ -998,7 +1004,7 @@ function fakeQueueStatic() {
 
 function fakeInvokeRest(cmd) {
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, onFinish: "notify", onFinishErrors: "open" });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "app_version") return Promise.resolve("0.1.0");
   if (cmd === "check_update") return Promise.resolve({ current: "0.1.0", latest: "0.2.0", available: true, notes: "", pageUrl: "", installerUrl: "https://x", installerName: "Zcopier_0.2.0_x64-setup.exe" });

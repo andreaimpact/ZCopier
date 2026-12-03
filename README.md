@@ -35,6 +35,8 @@ or the choice in ⚙ Settings → Language. The File Explorer entries follow the
   with percentage, speed and remaining time.
 - **Notification area**: closing the window keeps Zcopier in the notification area (option),
   with Open / Pause queue / Exit and progress in the tooltip. Option to start with Windows.
+- **When the copy finishes** (⚙ Settings): open Zcopier, show a notification or do nothing;
+  when some files could not be transferred it always opens Zcopier or shows a notification.
 - **Updates**: at startup (option, on by default) and from ⚙ Settings → **Check for updates**,
   Zcopier checks the GitHub releases; when a newer version exists a banner offers to install it:
   it downloads the installer, closes Zcopier and starts it.
