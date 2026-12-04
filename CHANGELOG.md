@@ -6,6 +6,9 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Added: presets (Settings → Presets): saved copy or move jobs with a destination folder (Browse…), a position in the queue (no queue, end, top) and optionally their own rule for existing files; they appear at the top of the Zcopier submenu when right-clicking files in File Explorer, with "Manage presets..." to open them in Settings (#11).
+- Added: icons next to Zcopier's entries in the File Explorer menus (copy, move, Zcopier submenu, queue position of each preset, settings).
+
 ## [0.3.0] - 2026-12-03
 
 - Added: Settings → "When the copy finishes": when the queue has finished its work Zcopier shows a notification (default), opens its window or does nothing; when some files could not be transferred it opens the window (default) or shows a notification, never nothing (#9).

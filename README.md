@@ -35,6 +35,10 @@ or the choice in ⚙ Settings → Language. The File Explorer entries follow the
   with percentage, speed and remaining time.
 - **Notification area**: closing the window keeps Zcopier in the notification area (option),
   with Open / Pause queue / Exit and progress in the tooltip. Option to start with Windows.
+- **Presets** (⚙ Settings → Presets): save the jobs you run often, such as "Move to `D:\Archive`,
+  top of the queue". Each preset has an action (copy or move), a destination folder, a position
+  in the queue (no queue, end, top) and optionally its own rule for existing files. Presets appear
+  at the top of the **Zcopier** submenu in File Explorer, in the order of the settings.
 - **When the copy finishes** (⚙ Settings): open Zcopier, show a notification or do nothing;
   when some files could not be transferred it always opens Zcopier or shows a notification.
 - **Updates**: at startup (option, on by default) and from ⚙ Settings → **Check for updates**,
@@ -49,7 +53,7 @@ or **at the top of the queue** (they start as soon as a slot is free), for both 
 
 | Where | Entries |
 | --- | --- |
-| Right-click on files, folders, drives | **Copy with Zcopier…**, **Move with Zcopier…** (pick the destination), **Zcopier** submenu with end/top of queue variants |
+| Right-click on files, folders, drives | **Copy with Zcopier…**, **Move with Zcopier…** (pick the destination), **Zcopier** submenu with your presets, end/top of queue variants and **Manage presets…** |
 | Right-click on a folder after Ctrl+C or Ctrl+X | in the **Zcopier** submenu: paste into it (now, end, top) |
 | Right-click on a folder background after Ctrl+C or Ctrl+X | **Paste with Zcopier**, **Zcopier** submenu with paste at end / top of queue (moves after Ctrl+X) |
 | **Right-button** drag, on drop | **Copy here with Zcopier**, **Move here with Zcopier**, submenus **Zcopier, end of queue** and **Zcopier, top of queue** |

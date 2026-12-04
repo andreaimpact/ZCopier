@@ -758,7 +758,9 @@ async function showShellStatus(st) {
   $("#shell-remove").disabled = !st.dllFound || !st.installed;
 }
 
-$("#btn-settings").onclick = async () => {
+$("#btn-settings").onclick = () => openSettings();
+
+async function openSettings() {
   const s = await invoke("get_settings");
   fillConflictSelect($("#set-conflict"), s.defaultConflict);
   $("#set-parallel").value = String(s.maxParallel);
@@ -775,9 +777,14 @@ $("#btn-settings").onclick = async () => {
   $("#set-finish").value = s.onFinish || "notify";
   $("#set-finish-errors").value = s.onFinishErrors === "notify" ? "notify" : "open";
   showUpdateStatus();
+  presetDraft = null;
+  presetEditing = -1;
+  presetMissing = [];
+  renderPresets();
   $("#dlg-settings").showModal();
   showShellStatus();
-};
+  checkPresetFolders();
+}
 
 async function saveSettings(e) {
   // Fields from the dialog only when it is the dialog that changed.
@@ -935,6 +942,237 @@ if (tauri) {
   listen("tauri://drag-leave", () => document.body.classList.remove("drag-over"));
 }
 
+// ------------------------------------------------------------ presets
+
+// Saved jobs for the File Explorer menu. They live in the settings; the
+// backend mirrors the visible ones to the registry for zcopier_shell.dll.
+// The icons are the same shapes the DLL draws next to the menu entries.
+const PRESET_ICONS = {
+  copy: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" d="M5.85 1.85h8.3v8.3h-3.3"/><rect x="1.85" y="5.85" width="8.3" height="8.3" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>',
+  move: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1 6.4h7.6V2.6L15 8l-6.4 5.4V9.6H1z"/></svg>',
+  now: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="#e8a317" d="M9.6.8 2.8 9.2h4.5l-1.5 6 7.4-9H8.6l2-5.4z"/></svg>',
+  end: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="#2fa37f" d="M2 2h2.6L8 5.4 11.4 2H14L8 8zm0 6h2.6L8 11.4 11.4 8H14l-6 6z"/></svg>',
+  top: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="#2fa37f" d="M2 14h2.6L8 10.6l3.4 3.4H14L8 8zm0-6h2.6L8 4.6 11.4 8H14L8 2z"/></svg>',
+};
+const POSITIONS = [
+  ["now", t("No queue"), t("Starts right away, even if another job is running")],
+  ["end", t("End of queue"), t("Waits after the jobs already waiting")],
+  ["top", t("Top of queue"), t("First of the waiting jobs: starts as soon as a slot is free")],
+];
+const POSITION_LABEL = Object.fromEntries(POSITIONS.map(([k, l]) => [k, l]));
+
+let presetDraft = null; // the preset being added or changed
+let presetEditing = -1; // its index, -1 for a new one
+let presetMissing = []; // destination folders that don't exist
+
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const presets = () => (settingsCache.presets ||= []);
+
+function presetAutoName(d) {
+  const folder = d.dest.trim() ? baseName(d.dest.trim()) : "…";
+  return d.kind === "move" ? t("Move to {folder}", { folder }) : t("Copy to {folder}", { folder });
+}
+
+async function savePresets() {
+  await saveSettings();
+  renderPresets();
+}
+
+async function checkPresetFolders() {
+  const list = presets();
+  const r = await invoke("folders_exist", { paths: list.map((p) => p.dest) }).catch(() => null);
+  presetMissing = Array.isArray(r) ? r.map((ok) => !ok) : [];
+  renderPresetList();
+}
+
+function renderPresetList() {
+  const box = $("#preset-list");
+  const list = presets();
+  if (!list.length) {
+    box.innerHTML = `<div class="pr-empty">${escHtml(t("No presets. The Zcopier submenu in File Explorer shows only the queue entries."))}</div>`;
+    return;
+  }
+  box.innerHTML = list.map((p, i) => `
+    <div class="pr-row${p.visible === false ? " off" : ""}${presetEditing === i && presetDraft ? " editing" : ""}">
+      <div class="pr-ic" title="${escHtml(p.kind === "move" ? t("Move") : t("Copy"))}">${PRESET_ICONS[p.kind === "move" ? "move" : "copy"]}</div>
+      <div>
+        <div class="pr-name">${escHtml(p.name || p.dest)}</div>
+        <div class="pr-meta">${escHtml(p.kind === "move" ? t("Move") : t("Copy"))} → ${escHtml(p.dest)}<span class="pr-tag">${PRESET_ICONS[p.position] || ""}${escHtml(POSITION_LABEL[p.position] || "")}</span></div>
+        ${presetMissing[i] ? `<div class="pr-warn">${escHtml(t("This folder does not exist: the job would fail."))}</div>` : ""}
+      </div>
+      <div class="pr-acts">
+        <button type="button" data-a="up" data-i="${i}" ${i ? "" : "disabled"} title="${escHtml(t("Move up"))}" aria-label="${escHtml(t("Move up"))}">▲</button>
+        <button type="button" data-a="down" data-i="${i}" ${i < list.length - 1 ? "" : "disabled"} title="${escHtml(t("Move down"))}" aria-label="${escHtml(t("Move down"))}">▼</button>
+        <button type="button" data-a="vis" data-i="${i}" title="${escHtml(p.visible === false ? t("Hidden in the menu") : t("Shown in the menu"))}" aria-label="${escHtml(t("Show in the menu"))}">${p.visible === false ? "◌" : "👁"}</button>
+        <button type="button" data-a="edit" data-i="${i}" title="${escHtml(t("Edit"))}" aria-label="${escHtml(t("Edit"))}">✎</button>
+        <button type="button" data-a="del" data-i="${i}" title="${escHtml(t("Delete"))}" aria-label="${escHtml(t("Delete"))}">🗑</button>
+      </div>
+    </div>`).join("");
+}
+
+function renderPresetForm() {
+  const box = $("#preset-form");
+  $("#preset-add").hidden = !!presetDraft;
+  if (!presetDraft) { box.innerHTML = ""; return; }
+  const d = presetDraft;
+  box.innerHTML = `<div class="pr-form">
+    <label class="field-label">${escHtml(t("1. Action"))}</label>
+    <div class="pr-seg" role="radiogroup">
+      <button type="button" data-kind="copy" class="${d.kind === "copy" ? "on" : ""}">${escHtml(t("Copy"))}</button>
+      <button type="button" data-kind="move" class="${d.kind === "move" ? "on" : ""}">${escHtml(t("Move"))}</button>
+    </div>
+    <label class="field-label" for="preset-dest">${escHtml(t("2. Destination"))}</label>
+    <div class="row" style="margin-top:0">
+      <input type="text" id="preset-dest" spellcheck="false" placeholder="${escHtml(t("Pick a folder"))}" value="${escHtml(d.dest)}">
+      <button type="button" id="preset-browse">${escHtml(t("Browse…"))}</button>
+    </div>
+    ${d.error ? `<p class="error">${escHtml(d.error)}</p>` : ""}
+    <label class="field-label">${escHtml(t("3. Position in the queue"))}</label>
+    <div class="pr-positions">${POSITIONS.map(([k, label, hint]) => `
+      <label class="pr-pos${d.position === k ? " on" : ""}">
+        <input type="radio" name="preset-pos" value="${k}" ${d.position === k ? "checked" : ""}>${PRESET_ICONS[k]}
+        <span>${escHtml(label)}<small>${escHtml(hint)}</small></span>
+      </label>`).join("")}
+    </div>
+    <label class="field-label" for="preset-conflict">${escHtml(t("If a file already exists"))}</label>
+    <select id="preset-conflict">
+      <option value="">${escHtml(t("As in Settings"))}</option>
+      ${CONFLICTS.map(([v, l]) => `<option value="${v}" ${d.conflict === v ? "selected" : ""}>${escHtml(l)}</option>`).join("")}
+    </select>
+    <label class="field-label" for="preset-name">${escHtml(t("Name in the menu"))}</label>
+    <input type="text" id="preset-name" style="width:100%" value="${escHtml(d.name)}">
+    <div class="pr-note">${escHtml(d.autoName ? t("Suggested automatically, change it if you like.") : t("Custom name."))}</div>
+    <div class="row end">
+      <button type="button" id="preset-cancel">${escHtml(t("Cancel"))}</button>
+      <button type="button" class="primary" id="preset-save">${escHtml(presetEditing >= 0 ? t("Save changes") : t("Create preset"))}</button>
+    </div>
+  </div>`;
+}
+
+function renderPresets() {
+  renderPresetList();
+  renderPresetForm();
+}
+
+function editPreset(i) {
+  const p = i >= 0 ? presets()[i] : null;
+  presetEditing = i;
+  presetDraft = p
+    ? { kind: p.kind, dest: p.dest, position: p.position, conflict: p.conflict || "", name: p.name, visible: p.visible !== false, autoName: p.name === presetAutoName(p), error: "" }
+    : { kind: "copy", dest: "", position: "end", conflict: "", name: "", visible: true, autoName: true, error: "" };
+  if (presetDraft.autoName) presetDraft.name = presetAutoName(presetDraft);
+  renderPresets();
+  $("#preset-form").scrollIntoView({ block: "nearest" });
+  if (!p) $("#preset-dest").focus();
+}
+
+$("#preset-add").onclick = () => editPreset(-1);
+
+$("#preset-list").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-a]");
+  if (!b) return;
+  const i = Number(b.dataset.i);
+  const list = presets();
+  switch (b.dataset.a) {
+    case "up": [list[i - 1], list[i]] = [list[i], list[i - 1]]; [presetMissing[i - 1], presetMissing[i]] = [presetMissing[i], presetMissing[i - 1]]; break;
+    case "down": [list[i + 1], list[i]] = [list[i], list[i + 1]]; [presetMissing[i + 1], presetMissing[i]] = [presetMissing[i], presetMissing[i + 1]]; break;
+    case "vis": list[i].visible = list[i].visible === false; break;
+    case "del":
+      list.splice(i, 1);
+      presetMissing.splice(i, 1);
+      if (presetEditing === i) { presetDraft = null; presetEditing = -1; }
+      else if (presetEditing > i) presetEditing--;
+      break;
+    case "edit": editPreset(i); return;
+  }
+  savePresets();
+});
+
+$("#preset-form").addEventListener("click", async (e) => {
+  const d = presetDraft;
+  if (!d) return;
+  const kind = e.target.closest("[data-kind]");
+  if (kind) {
+    d.kind = kind.dataset.kind;
+    if (d.autoName) d.name = presetAutoName(d);
+    renderPresetForm();
+    return;
+  }
+  switch (e.target.id) {
+    case "preset-browse": {
+      const folder = await invoke("pick_folder");
+      if (folder && presetDraft === d) {
+        d.dest = folder;
+        d.error = "";
+        if (d.autoName) d.name = presetAutoName(d);
+        renderPresetForm();
+      }
+      break;
+    }
+    case "preset-cancel":
+      presetDraft = null;
+      presetEditing = -1;
+      renderPresets();
+      break;
+    case "preset-save": {
+      if (!d.dest.trim()) {
+        d.error = t("Pick the destination folder.");
+        renderPresetForm();
+        return;
+      }
+      const p = { name: d.name.trim() || presetAutoName(d), kind: d.kind, dest: d.dest.trim(), position: d.position, conflict: d.conflict || null, visible: d.visible };
+      if (presetEditing >= 0) presets()[presetEditing] = p; else presets().push(p);
+      presetDraft = null;
+      presetEditing = -1;
+      await savePresets();
+      checkPresetFolders();
+      break;
+    }
+  }
+});
+
+$("#preset-form").addEventListener("input", (e) => {
+  const d = presetDraft;
+  if (!d) return;
+  if (e.target.id === "preset-dest") {
+    d.dest = e.target.value;
+    d.error = "";
+    if (d.autoName) {
+      d.name = presetAutoName(d);
+      const n = $("#preset-name");
+      if (n) n.value = d.name;
+    }
+  } else if (e.target.id === "preset-name") {
+    d.name = e.target.value;
+    d.autoName = false;
+  }
+});
+
+$("#preset-form").addEventListener("change", (e) => {
+  const d = presetDraft;
+  if (!d) return;
+  if (e.target.name === "preset-pos") { d.position = e.target.value; renderPresetForm(); }
+  if (e.target.id === "preset-conflict") d.conflict = e.target.value;
+});
+
+// Enter in a preset field must not close the Settings dialog.
+$("#preset-form").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") {
+    e.preventDefault();
+    $("#preset-save").click();
+  }
+});
+
+/// "Manage presets..." in File Explorer: Settings, scrolled to the presets.
+async function openPresetSettings() {
+  if (!(await invoke("take_open_presets"))) return;
+  if (document.body.classList.contains("compact")) await setCompact(false);
+  if (!$("#dlg-settings").open) await openSettings();
+  $("#presets-title").scrollIntoView({ block: "start" });
+}
+listen("open-presets", openPresetSettings);
+
+
 refresh();
 if (!tauri) setInterval(refresh, 250); // the preview has no queue events
 invoke("get_settings").then((s) => {
@@ -944,6 +1182,7 @@ invoke("get_settings").then((s) => {
   if (s.startCompact || s.compact) setCompact(true, false);
   if (s.checkUpdates !== false) setTimeout(() => checkUpdate(false), 8000);
 });
+openPresetSettings();
 
 // ------------------------------------------------------------ browser preview
 
@@ -1004,11 +1243,17 @@ function fakeQueueStatic() {
 
 function fakeInvokeRest(cmd) {
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, onFinish: "notify", onFinishErrors: "open" });
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, onFinish: "notify", onFinishErrors: "open", presets: [
+    { name: "Copy to Backup", kind: "copy", dest: "E:\\Backup", position: "now", conflict: null, visible: true },
+    { name: "Move to 2026", kind: "move", dest: "D:\\Archive\\2026", position: "end", conflict: null, visible: true },
+    { name: "Move to NAS photos", kind: "move", dest: "\\\\NAS\\photos\\Trips", position: "top", conflict: "overwrite-if-newer", visible: true },
+  ] });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "app_version") return Promise.resolve("0.1.0");
   if (cmd === "check_update") return Promise.resolve({ current: "0.1.0", latest: "0.2.0", available: true, notes: "", pageUrl: "", installerUrl: "https://x", installerName: "Zcopier_0.2.0_x64-setup.exe" });
   if (cmd === "shell_status") return Promise.resolve({ dllFound: true, installed: false, dllPath: "" });
+  if (cmd === "folders_exist") return Promise.resolve([true, true, false]);
+  if (cmd === "take_open_presets") return Promise.resolve(new URLSearchParams(location.search).has("presets"));
   if (cmd.startsWith("pick_")) return Promise.resolve(cmd === "pick_folder" ? null : []);
   return Promise.resolve(true);
 }

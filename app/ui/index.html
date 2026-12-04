@@ -181,6 +181,11 @@
       </div>
       <label class="check"><input type="checkbox" id="set-default"> Use Zcopier instead of Windows to copy and move (normal drag and drop and Ctrl+V in File Explorer)</label>
       <p class="muted small">To use Windows once, drag with the right button and pick the Windows entries. Needs the integration turned on.</p>
+      <h3 id="presets-title">Presets</h3>
+      <p class="muted pr-hint">Saved jobs for the File Explorer menu: right-click → Zcopier. The order here is the order in the menu; the eye hides a preset without deleting it.</p>
+      <div id="preset-list" class="pr-list"></div>
+      <div id="preset-form"></div>
+      <button type="button" class="primary" id="preset-add">+ Add preset</button>
       <h3>Updates</h3>
       <p class="muted" data-i18n>Installed version: <span id="upd-current"></span>. <span id="upd-status"></span></p>
       <div class="row">
