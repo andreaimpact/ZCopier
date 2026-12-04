@@ -126,7 +126,9 @@ function render() {
   $("#summary").classList.toggle("has-errors", failed > 0 && !pending.length);
   renderQueuePanel(pending.length > 0);
   if (document.body.classList.contains("compact")) renderMini();
-  $("#btn-pause-all").textContent = queue.paused ? t("Resume queue") : t("Pause queue");
+  const pa = $("#btn-pause-all");
+  setToolButton(pa, queue.paused ? "play" : "pause", queue.paused ? t("Resume queue") : t("Pause queue"));
+  pa.disabled = !pending.length && !queue.paused;
   $("#btn-clear").disabled = !queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
 }
 
@@ -174,6 +176,7 @@ function renderQueuePanel(busy) {
   $("#q-bytes").textContent = busy && q.totalBytes ? t(q.etaPartial ? "{done} of {total} so far" : "{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }) : "";
   $("#q-speed").textContent = busy && q.bytesPerSec > 0 ? `${fmtBytes(q.bytesPerSec)}/s` : "";
   $("#q-elapsed").textContent = q.elapsedSecs != null ? t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }) : "";
+  if (!busy && q.bytesDone > 0) $("#q-bytes").textContent = t("{size} transferred", { size: fmtBytes(q.bytesDone) });
   $("#q-eta").textContent = busy && q.etaSecs != null ? t(q.etaPartial ? "at least {time} left" : "{time} left", { time: fmtTime(q.etaSecs) }) : "";
 }
 
@@ -295,6 +298,8 @@ const ICONS = {
   pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
   play: '<path d="M5 3.2v9.6L12.5 8z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="4" y="4" width="8" height="8" rx="1.2"/>',
+  clear: '<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.5h6.6l.7-8.5"/>',
+  compact: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 9.5h6"/>',
   remove: '<path d="M4 4l8 8M12 4l-8 8"/>',
   up: '<path d="M4 10l4-4 4 4"/>',
   down: '<path d="M4 6l4 4 4-4"/>',
@@ -319,6 +324,25 @@ function setIcon(btn, name, title) {
 }
 
 document.querySelectorAll(".ib[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
+
+/// Toolbar button: icon plus a label that hides when the window is narrow,
+/// where the title and aria-label still name it.
+function setToolButton(btn, name, label) {
+  if (btn.dataset.icon !== name || !btn.querySelector("svg")) {
+    btn.dataset.icon = name;
+    btn.querySelector("svg")?.remove();
+    btn.insertAdjacentHTML("afterbegin", icon(name));
+  }
+  if (label != null) {
+    const l = btn.querySelector(".lbl");
+    if (l) l.textContent = label;
+    btn.setAttribute("aria-label", label);
+  }
+}
+document.querySelectorAll(".tb[data-icon]").forEach((b) => {
+  b.insertAdjacentHTML("afterbegin", icon(b.dataset.icon));
+  b.setAttribute("aria-label", b.querySelector(".lbl")?.textContent.trim() || b.title);
+});
 
 // ------------------------------------------------------------ compact view
 
@@ -470,6 +494,7 @@ function createRow(id) {
   el.querySelector(".b-cancel").onclick = () => confirmCancel(job(), "cancel");
   el.querySelector(".b-remove").onclick = () => confirmCancel(job(), "remove");
   el.querySelector(".b-retry").onclick = act("retry");
+  el.querySelector(".b-open").onclick = () => invoke("open_folder", { path: el.querySelector(".dest").textContent });
   el.querySelector(".b-up").onclick = () => moveBy(id, -1);
   el.querySelector(".b-down").onclick = () => moveBy(id, +1);
   el.querySelector(".dest").onclick = (e) => {
@@ -555,7 +580,15 @@ function updateRow(el, job, index) {
   el.querySelector(".files").textContent = started ? t("{done} of {total} files", { done: job.filesDone, total: job.totalFiles }) + (job.filesSkipped ? ` (${t("{n} skipped", { n: job.filesSkipped })})` : "") : "";
   el.querySelector(".bytes").textContent = job.totalBytes ? t("{done} of {total}", { done: fmtBytes(job.bytesDone), total: fmtBytes(job.totalBytes) }) : "";
   el.querySelector(".speed").textContent = s === "running" && job.bytesPerSec > 0 ? `${fmtBytes(job.bytesPerSec)}/s` : "";
-  el.querySelector(".eta").textContent = s === "running" && job.etaSecs != null ? t("{time} left", { time: fmtTime(job.etaSecs) }) : "";
+  // What the user watches for: time left, on the title line.
+  el.querySelector(".lead").textContent = s === "running" && job.phase === "copying" && job.etaSecs != null ? t("{time} left", { time: fmtTime(job.etaSecs) }) : "";
+  // A finished job sums up what it did instead of "x of y".
+  if (finished && s !== "cancelled" && job.filesDone) {
+    el.querySelector(".files").textContent = (job.filesDone === 1 ? t("1 file") : t("{n} files", { n: job.filesDone.toLocaleString(LOCALE) })) + (job.filesSkipped ? ` (${t("{n} skipped", { n: job.filesSkipped })})` : "");
+    el.querySelector(".bytes").textContent = fmtBytes(job.bytesDone);
+  }
+  // Some files missing is not the whole job failing: the bar keeps the done color.
+  el.classList.toggle("partial", s === "failed" && job.filesDone > 0);
   el.querySelector(".elapsed").textContent = job.elapsedSecs != null ? t(finished ? "took {time}" : "elapsed {time}", { time: fmtTime(job.elapsedSecs) }) : "";
   el.querySelector(".current").textContent = job.status === "running" || job.status === "paused" ? job.current : "";
 
@@ -588,6 +621,7 @@ function updateRow(el, job, index) {
   el.querySelector(".b-pause").title = s === "queued" ? t("Don't start until resumed") : t("Pause");
   show(".b-resume", s === "paused" || s === "held");
   show(".b-retry", s === "failed" || s === "cancelled");
+  show(".b-open", s === "done" || (s === "failed" && job.filesDone > 0));
   show(".b-cancel", !finished);
   show(".b-up", !finished);
   show(".b-down", !finished);

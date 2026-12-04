@@ -115,10 +115,25 @@ input[type=text] { flex: 1; min-width: 0; }
 .logo::before { left: 6px; top: 5px; width: 12px; height: 15px; opacity: 0.55; }
 .logo::after { left: 12px; top: 10px; width: 12px; height: 15px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.tb { display: inline-flex; align-items: center; gap: 6px; }
+.tb svg { width: 15px; height: 15px; flex: none; }
+.tb.icon-only { padding-inline: 8px; }
+/* Narrow window: the toolbar keeps one row, secondary buttons show icons only. */
+@media (max-width: 700px) {
+  .bar { flex-wrap: nowrap; }
+  .brand { flex: 1 1 auto; }
+  .brand > div { min-width: 0; }
+  .brand p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .actions { flex-wrap: nowrap; flex: none; }
+  .tb .lbl { display: none; }
+  .tb { padding-inline: 8px; }
+}
 
 /* whole-queue progress */
 .qpanel { padding: 8px 16px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.qhead { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 600; }
+.qhead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; font-weight: 600; }
+.qlead { display: flex; gap: 10px; align-items: baseline; font-size: 14px; font-variant-numeric: tabular-nums; }
+.qlead #q-eta { font-weight: 500; }
 .qpct { font-variant-numeric: tabular-nums; }
 .qbar { height: 8px; margin: 5px 0 4px; }
 .qstats { color: var(--muted); }
@@ -156,6 +171,9 @@ main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
   color: var(--accent);
 }
 .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lead { margin-left: auto; flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lead:empty { display: none; }
+.lead:not(:empty) + .chip { margin-left: 0; }
 .chip {
   margin-left: auto; flex: none;
   font-size: 11.5px; padding: 1px 8px; border-radius: 99px;
@@ -181,13 +199,21 @@ main { flex: 1; overflow: auto; padding: 12px 16px 24px; }
 .fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width 0.25s; }
 .job.paused .fill, .job.held .fill { background: var(--warn); }
 .job.failed .fill, .job.cancelled .fill { background: var(--danger); }
-.job.done .fill { background: var(--ok); }
+.job.done .fill, .job.partial .fill { background: var(--ok); }
+
+/* Jobs that haven't started: one line, controls appear on hover or focus. */
+.job.queued, .job.held { padding-block: 8px; align-items: center; }
+.job.queued .bars, .job.held .bars, .job.queued .stats, .job.held .stats { display: none; }
+.job.queued .controls, .job.held .controls { flex-direction: row; align-items: center; }
+.job.queued:not(:hover):not(:focus-within) .btns,
+.job.held:not(:hover):not(:focus-within) .btns { opacity: 0; }
+@media (hover: none) { .job .btns { opacity: 1 !important; } }
 .job.scanning .job-fill { width: 30% !important; animation: scan 1.2s ease-in-out infinite alternate; }
 @keyframes scan { from { margin-left: 0; } to { margin-left: 70%; } }
 @media (prefers-reduced-motion: reduce) { .job.scanning .job-fill { animation: none; } }
 .file-fill { transition: none; opacity: 0.75; }
 
-.stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.stats { display: flex; column-gap: 14px; row-gap: 2px; flex-wrap: wrap; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .stats span:empty { display: none; }
 .current { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .current:empty { display: none; }

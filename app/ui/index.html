@@ -17,10 +17,10 @@
     </div>
     <div class="actions">
       <button id="btn-new" class="primary" title="Add a new job to the queue">+ New job</button>
-      <button id="btn-pause-all" title="Pause the whole queue">Pause queue</button>
-      <button id="btn-clear" title="Remove finished jobs from the list">Clear finished</button>
-      <button id="btn-compact" title="Show the queue in a small window" aria-pressed="false">Compact</button>
-      <button id="btn-settings" class="icon" title="Settings" aria-label="Settings">&#9881;</button>
+      <button id="btn-pause-all" class="tb" data-icon="pause" title="Pause the whole queue"><span class="lbl">Pause queue</span></button>
+      <button id="btn-clear" class="tb" data-icon="clear" title="Remove finished jobs from the list"><span class="lbl">Clear finished</span></button>
+      <button id="btn-compact" class="tb" data-icon="compact" title="Show the queue in a small window" aria-pressed="false"><span class="lbl">Compact</span></button>
+      <button id="btn-settings" class="tb icon-only" data-icon="gear" title="Settings" aria-label="Settings"></button>
     </div>
   </header>
   <!-- A new version is available -->
@@ -66,14 +66,13 @@
   <section class="qpanel" id="qpanel" hidden aria-label="Progress of the whole queue">
     <div class="qhead">
       <span class="qtitle">Whole queue</span>
-      <span class="qpct" id="q-pct"></span>
+      <span class="qlead"><span id="q-eta"></span><span class="qpct" id="q-pct"></span></span>
     </div>
     <div class="progress qbar"><div class="fill" id="overall-fill"></div></div>
     <div class="stats qstats">
       <span id="q-bytes"></span>
       <span id="q-speed"></span>
       <span id="q-elapsed"></span>
-      <span id="q-eta"></span>
     </div>
   </section>
 
@@ -270,6 +269,7 @@
         <div class="top">
           <span class="kind"></span>
           <span class="title"></span>
+          <span class="lead"></span>
           <span class="chip"></span>
         </div>
         <div class="route">
@@ -293,7 +293,6 @@
           <span class="bytes"></span>
           <span class="speed"></span>
           <span class="elapsed"></span>
-          <span class="eta"></span>
         </div>
         <div class="current muted"></div>
         <details class="failures" hidden>
@@ -309,6 +308,7 @@
           <button class="b-pause" title="Pause">Pause</button>
           <button class="b-resume" title="Resume">Resume</button>
           <button class="b-retry" title="Queue again">Retry</button>
+          <button class="b-open" title="Open the destination folder">Open folder</button>
           <button class="b-cancel" title="Cancel the job">Cancel</button>
           <button class="b-remove icon" title="Remove from the list">✕</button>
         </div>

@@ -10,6 +10,10 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 - Changed: the conflict dialog makes Keep both the main choice instead of Replace, shows exact byte sizes when the rounded sizes look the same, and for a move explains what Skip, Replace and Keep both do to the original.
 - Added: the New job dialog explains, when Move is selected, that originals are deleted only at the end after each copied file is checked; move jobs are labelled in the warning colour.
 - Added: cancelling or removing a job that has started asks first and says what happens to the files already copied (and, for a move, that nothing is deleted from the source).
+- Changed: time left is shown in large type on each running job's title line and next to the whole-queue percentage.
+- Changed: queued jobs take a single line; their buttons appear on hover or keyboard focus.
+- Changed: a job where only some files failed keeps a done-coloured bar (the red "With errors" label stays); finished jobs show files and size copied and an "Open folder" button.
+- Changed: toolbar buttons have icons; in a narrow window they show icons only, so the header stays on one row. "Pause queue" is disabled when nothing is waiting.
 - Fixed: once the queue is done, a job with errors is no longer hidden behind "All jobs have finished": the full view and the compact view say how many jobs had errors, and the compact view keeps failed jobs listed with Retry.
 
 ## [0.4.0] - 2026-12-04
