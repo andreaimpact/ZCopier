@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
 - Added: presets (Settings → Presets): saved copy or move jobs with a destination folder (Browse…), and a position in the queue (no queue, end, top); they appear at the top of the Zcopier submenu when right-clicking files in File Explorer, with "Manage presets..." to open them in Settings (#11).
 - Added: icons next to Zcopier's entries in the File Explorer menus (copy, move, Zcopier submenu, queue position of each preset, settings).
 
