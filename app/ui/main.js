@@ -111,20 +111,43 @@ function render() {
 
   const pending = queue.jobs.filter((j) => !["done", "failed", "cancelled"].includes(j.status));
   const active = queue.jobs.filter((j) => j.status === "running");
+  const failed = queue.jobs.filter((j) => j.status === "failed").length;
   let summary = t("No transfers in the queue");
   if (pending.length) {
     const speed = active.reduce((a, j) => a + j.bytesPerSec, 0);
     summary = pending.length === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending.length });
     if (active.length) summary += ` · ${fmtBytes(speed)}/s`;
     if (queue.paused) summary += ` · ${t("queue paused")}`;
+    if (failed) summary += ` · ${withErrors(failed)}`;
   } else if (queue.jobs.length) {
-    summary = t("All jobs have finished");
+    summary = finishedSummary();
   }
   $("#summary").textContent = summary;
+  $("#summary").classList.toggle("has-errors", failed > 0 && !pending.length);
   renderQueuePanel(pending.length > 0);
   if (document.body.classList.contains("compact")) renderMini();
   $("#btn-pause-all").textContent = queue.paused ? t("Resume queue") : t("Pause queue");
   $("#btn-clear").disabled = !queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
+}
+
+/// "1 with errors" / "2 with errors".
+function withErrors(n) {
+  return n === 1 ? t("1 job with errors") : t("{n} jobs with errors", { n });
+}
+
+/// What the queue says once nothing is left to do. Failed jobs are named first,
+/// so a file that wasn't copied never hides behind "finished".
+function finishedSummary() {
+  const count = (s) => queue.jobs.filter((j) => j.status === s).length;
+  const done = count("done");
+  const failed = count("failed");
+  const cancelled = count("cancelled");
+  if (!failed && !cancelled) return t("All jobs have finished");
+  const parts = [];
+  if (failed) parts.push(withErrors(failed));
+  if (done) parts.push(done === 1 ? t("1 completed") : t("{n} completed", { n: done }));
+  if (cancelled) parts.push(cancelled === 1 ? t("1 cancelled") : t("{n} cancelled", { n: cancelled }));
+  return `${t("Finished:")} ${parts.join(" · ")}`;
 }
 
 function pct(done, total) {
@@ -145,7 +168,9 @@ function renderQueuePanel(busy) {
   const p = busy ? (q.overall || 0) * 100 : 100;
   $("#overall-fill").style.width = `${p.toFixed(1)}%`;
   drawGraph($("#overall-fill").parentElement, "queue", q.bytesDone, q.totalBytes, !!q.paused);
-  $("#q-pct").textContent = busy ? fmtPct(p) : t("Complete");
+  const failed = q.jobs.some((j) => j.status === "failed");
+  $("#q-pct").textContent = busy ? fmtPct(p) : failed ? t("With errors") : t("Complete");
+  $("#q-pct").classList.toggle("has-errors", !busy && failed);
   $("#q-bytes").textContent = busy && q.totalBytes ? t(q.etaPartial ? "{done} of {total} so far" : "{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }) : "";
   $("#q-speed").textContent = busy && q.bytesPerSec > 0 ? `${fmtBytes(q.bytesPerSec)}/s` : "";
   $("#q-elapsed").textContent = q.elapsedSecs != null ? t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }) : "";
@@ -313,9 +338,11 @@ function renderMini() {
   const current = q.jobs.find((j) => j.status === "running") || q.jobs.find((j) => j.status === "paused");
   const running = q.jobs.filter((j) => j.status === "running").length;
 
+  const failedJobs = q.jobs.filter((j) => j.status === "failed");
   $("#mini-sum").textContent = pending.length
     ? `${pending.length === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending.length })}${running > 1 ? ` · ${t("{n} in parallel", { n: running })}` : ""}${q.bytesPerSec > 0 ? ` · ${fmtBytes(q.bytesPerSec)}/s` : ""}`
-    : q.jobs.length ? t("All jobs have finished") : t("Queue empty");
+    : q.jobs.length ? finishedSummary() : t("Queue empty");
+  $("#mini-sum").classList.toggle("has-errors", failedJobs.length > 0 && !pending.length);
   setIcon($("#mini-pause-all"), q.paused ? "play" : "pause", q.paused ? t("Resume queue") : t("Pause queue"));
 
   // Whole queue.
@@ -323,7 +350,8 @@ function renderMini() {
   const total = busy ? (q.overall || 0) * 100 : q.elapsedSecs != null ? 100 : 0;
   $("#mini-total").classList.toggle("paused", !!q.paused);
   $("#mini-total-fill").style.width = `${total.toFixed(1)}%`;
-  $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? t("Complete") : "";
+  $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? (failedJobs.length ? t("With errors") : t("Complete")) : "";
+  $("#mini-total-pct").classList.toggle("has-errors", !busy && failedJobs.length > 0);
   const tm = [];
   if (busy && q.totalBytes) tm.push(t("{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }));
   if (q.elapsedSecs != null) tm.push(t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }));
@@ -352,22 +380,33 @@ function renderMini() {
     const pb = $("#mini-job-pause");
     setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? t("Resume") : t("Pause"));
     pb.onclick = () => invoke("job_action", { id: j.id, action: j.status === "paused" ? "resume" : "pause" }).then(refresh);
-    $("#mini-job-cancel").onclick = () => invoke("job_action", { id: j.id, action: "cancel" }).then(refresh);
+    $("#mini-job-cancel").onclick = () => confirmCancel(j, "cancel");
   }
 
   // The rest of the queue, collapsed by default.
+  // Failed jobs stay listed (in red, with Retry) until they are cleared.
   const rest = pending.filter((j) => j !== current);
-  const doneCount = q.jobs.length - pending.length;
-  $("#mini-queue").hidden = rest.length === 0 && doneCount === 0;
-  $("#mini-queue-sum").textContent = (rest.length === 1 ? t("Queue: 1 job left") : t("Queue: {n} jobs left", { n: rest.length })) + (doneCount ? ` · ${t("{n} finished", { n: doneCount })}` : "");
-  const key = JSON.stringify(rest.map((j) => [j.id, j.status, j.question ? 1 : 0]));
+  const doneCount = q.jobs.length - pending.length - failedJobs.length;
+  $("#mini-queue").hidden = rest.length === 0 && doneCount === 0 && failedJobs.length === 0;
+  const qs = [];
+  if (rest.length) qs.push(rest.length === 1 ? t("Queue: 1 job left") : t("Queue: {n} jobs left", { n: rest.length }));
+  if (failedJobs.length) qs.push(withErrors(failedJobs.length));
+  if (doneCount) qs.push(t("{n} finished", { n: doneCount }));
+  $("#mini-queue-sum").textContent = qs.join(" · ");
+  $("#mini-queue-sum").classList.toggle("has-errors", failedJobs.length > 0);
+  // Open the list the first time a job fails, so the error is in sight.
+  if (failedJobs.length > (renderMini.failedSeen || 0)) $("#mini-queue").open = true;
+  renderMini.failedSeen = failedJobs.length;
+  const shown = [...rest, ...failedJobs];
+  const key = JSON.stringify(shown.map((j) => [j.id, j.status, j.question ? 1 : 0]));
   const list = $("#mini-list");
   if (list.dataset.key !== key) {
     list.dataset.key = key;
-    list.replaceChildren(...rest.map((j, i) => {
+    list.replaceChildren(...shown.map((j, i) => {
       const li = document.createElement("li");
+      if (j.status === "failed") li.className = "failed";
       const k = document.createElement("span");
-      k.className = "k";
+      k.className = j.kind === "move" ? "k move" : "k";
       k.textContent = j.kind === "move" ? t("Move") : t("Copy");
       const tx = document.createElement("span");
       tx.className = "t";
@@ -377,6 +416,13 @@ function renderMini() {
       st.className = "st";
       st.textContent = j.question ? t("Question") : STATUS_LABEL[j.status];
       const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
+      if (j.status === "failed") {
+        const n = j.failureCount;
+        st.textContent = n === 1 ? t("1 item not transferred") : t("{n} items not transferred", { n });
+        li.title = j.failures.map((f) => `${f.path}: ${f.error}`).join("\n");
+        li.append(k, tx, st, miniButton("retry", t("Queue again"), act("retry")), miniButton("remove", t("Remove from the list"), act("remove")));
+        return li;
+      }
       const up = miniButton("up", t("Move up"), () => moveBy(j.id, -1));
       up.disabled = i === 0;
       const down = miniButton("down", t("Move down"), () => moveBy(j.id, 1));
@@ -384,7 +430,7 @@ function renderMini() {
       const hold = j.status === "queued" || j.status === "running"
         ? miniButton("pause", j.status === "queued" ? t("Hold (don't start)") : t("Pause"), act("pause"))
         : miniButton("play", t("Resume"), act("resume"));
-      const rm = miniButton("remove", t("Cancel and remove from the list"), act("remove"), "danger");
+      const rm = miniButton("remove", t("Cancel and remove from the list"), () => confirmCancel(j, "remove"), "danger");
       li.append(k, tx, st, up, down, hold, rm);
       return li;
     }));
@@ -408,6 +454,7 @@ async function fitWindow() {
   const banner = $("#update-banner");
   if (!banner.hidden) h += Math.ceil(banner.offsetHeight) + 8;
   if ($("#dlg-ask").open) h = Math.max(h, 440); // room for the conflict question
+  if ($("#dlg-cancel").open) h = Math.max(h, 300);
   if (Math.abs(h - fittedHeight) < 2) return;
   fittedHeight = h;
   await invoke("set_compact_window", { height: h }).catch(() => {});
@@ -419,8 +466,9 @@ function createRow(id) {
   const act = (a) => () => invoke("job_action", { id, action: a }).then(refresh);
   el.querySelector(".b-pause").onclick = act("pause");
   el.querySelector(".b-resume").onclick = act("resume");
-  el.querySelector(".b-cancel").onclick = act("cancel");
-  el.querySelector(".b-remove").onclick = act("remove");
+  const job = () => queue.jobs.find((j) => j.id === id);
+  el.querySelector(".b-cancel").onclick = () => confirmCancel(job(), "cancel");
+  el.querySelector(".b-remove").onclick = () => confirmCancel(job(), "remove");
   el.querySelector(".b-retry").onclick = act("retry");
   el.querySelector(".b-up").onclick = () => moveBy(id, -1);
   el.querySelector(".b-down").onclick = () => moveBy(id, +1);
@@ -480,6 +528,7 @@ function updateRow(el, job, index) {
   const finished = ["done", "failed", "cancelled"].includes(s);
   el.className = `job ${s}${finished ? " finished" : ""}${s === "running" && job.phase === "scanning" ? " scanning" : ""}`;
   el.querySelector(".kind").textContent = job.kind === "move" ? t("Move") : t("Copy");
+  el.querySelector(".kind").classList.toggle("move", job.kind === "move");
   const title = el.querySelector(".title");
   title.textContent = jobTitle(job);
   title.title = job.sources.join("\n");
@@ -583,16 +632,67 @@ function showQuestion() {
   dlg.querySelector(".ask-name").textContent = baseName(q.dest);
   dlg.querySelector(".ask-dir").textContent = dirName(q.dest);
   const newer = q.srcModified != null && q.destModified != null ? (q.srcModified > q.destModified ? ` (${t("newer")})` : q.srcModified < q.destModified ? ` (${t("older")})` : "") : "";
-  dlg.querySelector(".ask-src-size").textContent = fmtBytes(q.srcSize);
-  dlg.querySelector(".ask-dest-size").textContent = fmtBytes(q.destSize);
+  // Rounded sizes that look the same are shown to the byte.
+  const roundedSame = fmtBytes(q.srcSize) === fmtBytes(q.destSize);
+  const exact = (n) => t("{n} bytes", { n: n.toLocaleString(LOCALE) });
+  dlg.querySelector(".ask-src-size").textContent = roundedSame && q.srcSize !== q.destSize ? exact(q.srcSize) : fmtBytes(q.srcSize);
+  dlg.querySelector(".ask-dest-size").textContent = roundedSame && q.srcSize !== q.destSize ? exact(q.destSize) : fmtBytes(q.destSize);
+  const same = dlg.querySelector(".ask-same");
+  same.hidden = !(q.srcSize === q.destSize && q.srcModified != null && q.srcModified === q.destModified);
+  same.textContent = t("Same size and same date: probably the same file.");
+  dlg.querySelector(".ask-move").hidden = job.kind !== "move";
   dlg.querySelector(".ask-src-date").textContent = fmtDate(q.srcModified) + newer;
   dlg.querySelector(".ask-dest-date").textContent = fmtDate(q.destModified);
   if (!dlg.open) {
     $("#ask-all").checked = false;
     dlg.showModal();
+    // Start on the choice that loses nothing, so Enter never cancels or overwrites.
+    $("#ask-default").focus();
     fitWindow();
   }
 }
+
+// Enter on the checkbox would submit with the first button: keep it a checkbox.
+$("#form-ask").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.tagName !== "BUTTON") e.preventDefault();
+});
+$("#ask-cancel-job").onclick = () => {
+  const job = queue.jobs.find((j) => j.id === askingId);
+  if (job) confirmCancel(job, "cancel");
+};
+
+// ------------------------------------------------------------ cancel confirmation
+
+let cancelling = null;
+
+/// Asks before stopping a job that has already started; queued jobs have
+/// nothing to lose (and Retry brings a cancelled one back), so they go at once.
+function confirmCancel(job, action) {
+  if (!job) return;
+  const run = () => invoke("job_action", { id: job.id, action }).then(refresh);
+  if (!["running", "paused"].includes(job.status)) return run();
+  cancelling = { id: job.id, action };
+  const dlg = $("#dlg-cancel");
+  const remove = action === "remove";
+  $("#cancel-title").textContent = remove ? t("Cancel and remove this job?") : t("Cancel this job?");
+  dlg.querySelector(".cancel-job").textContent = `${job.kind === "move" ? t("Move") : t("Copy")}: ${jobTitle(job)} → ${job.dest}`;
+  let body;
+  if (job.phase === "cleaning") body = t("The copy is complete and the originals are being deleted from the source. Cancelling now doesn't bring them back.");
+  else if (job.kind === "move") body = t("Nothing is deleted from the source: the originals are only deleted when the whole job has finished. Files already copied stay in {dest}.", { dest: job.dest });
+  else body = t("Files already copied stay in {dest}. The rest isn't copied.", { dest: job.dest });
+  $("#cancel-body").textContent = body;
+  $("#cancel-confirm").textContent = remove ? t("Cancel and remove") : t("Cancel the job");
+  dlg.showModal();
+  $("#cancel-keep").focus();
+  fitWindow();
+}
+
+$("#dlg-cancel").addEventListener("close", () => {
+  const c = cancelling;
+  cancelling = null;
+  fitWindow();
+  if (c && $("#dlg-cancel").returnValue === "confirm") invoke("job_action", { id: c.id, action: c.action }).then(refresh);
+});
 
 // Esc must not leave the job waiting with no way back to the question.
 $("#dlg-ask").addEventListener("cancel", (e) => e.preventDefault());
@@ -604,8 +704,7 @@ $("#dlg-ask").addEventListener("close", async () => {
   fitWindow();
   if (id == null || choice === "gone" || !choice) return;
   try {
-    if (choice === "cancel-job") await invoke("job_action", { id, action: "cancel" });
-    else await invoke("answer_conflict", { id, choice, applyToAll: $("#ask-all").checked });
+    await invoke("answer_conflict", { id, choice, applyToAll: $("#ask-all").checked });
   } catch (err) {
     toast(String(err));
   }
@@ -684,6 +783,7 @@ async function openNewJob(sources = []) {
   fillConflictSelect($("#new-conflict"), settings.defaultConflict);
   $("#new-error").hidden = true;
   $("#new-position").value = "end";
+  syncMoveNote();
   renderSources();
   const dlg = $("#dlg-new");
   if (!dlg.open) dlg.showModal();
@@ -693,6 +793,11 @@ function addSources(paths) {
   for (const p of paths) if (!newSources.includes(p)) newSources.push(p);
   renderSources();
 }
+
+function syncMoveNote() {
+  $("#new-move-note").hidden = document.querySelector('input[name="kind"]:checked').value !== "move";
+}
+document.querySelectorAll('input[name="kind"]').forEach((r) => r.addEventListener("change", syncMoveNote));
 
 $("#btn-new").onclick = () => openNewJob();
 $("#new-add-files").onclick = async () => addSources(await invoke("pick_files"));

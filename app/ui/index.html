@@ -98,6 +98,7 @@
         <label><input type="radio" name="kind" value="copy" checked> Copy</label>
         <label><input type="radio" name="kind" value="move"> Move</label>
       </div>
+      <p id="new-move-note" class="note warn-note" hidden>The originals are deleted only at the end, after each copied file has been checked at the destination. Files that are skipped or fail stay where they are.</p>
       <label class="field-label">Items</label>
       <ul id="new-sources" class="sources"></ul>
       <div class="row">
@@ -210,13 +211,17 @@
         <tr><td>New (source)</td><td class="ask-src-size"></td><td class="ask-src-date"></td></tr>
         <tr><td>Existing (destination)</td><td class="ask-dest-size"></td><td class="ask-dest-date"></td></tr>
       </table>
-      <label class="check"><input type="checkbox" id="ask-all"> Do the same for all conflicts in this job</label>
-      <div class="row end wrap">
-        <button value="cancel-job" class="danger">Cancel the job</button>
-        <button value="skip">Skip</button>
-        <button value="rename">Keep both</button>
+      <p class="ask-same note" hidden></p>
+      <p class="ask-move note warn-note" hidden>This is a move: skipping leaves the original where it is. Replace and Keep both delete it from the source at the end of the job.</p>
+      <label class="check"><input type="checkbox" id="ask-all"> Do the same for the other conflicts in this job</label>
+      <div class="row end wrap ask-actions">
+        <button value="overwrite">Replace</button>
         <button value="overwrite-if-newer">Replace if newer</button>
-        <button value="overwrite" class="primary">Replace</button>
+        <button value="skip">Skip</button>
+        <button value="rename" class="primary" id="ask-default">Keep both</button>
+      </div>
+      <div class="row ask-exit">
+        <button type="button" id="ask-cancel-job" class="danger link">Cancel the job…</button>
       </div>
     </form>
   </dialog>
@@ -229,6 +234,19 @@
       <div class="row end">
         <button value="stay" class="primary">Install later</button>
         <button value="install" class="danger">Stop and install</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Cancel a job that is running -->
+  <dialog id="dlg-cancel">
+    <form method="dialog">
+      <h2 id="cancel-title">Cancel this job?</h2>
+      <p class="cancel-job muted"></p>
+      <p id="cancel-body"></p>
+      <div class="row end">
+        <button value="keep" class="primary" id="cancel-keep">Keep going</button>
+        <button value="confirm" class="danger" id="cancel-confirm">Cancel the job</button>
       </div>
     </form>
   </dialog>

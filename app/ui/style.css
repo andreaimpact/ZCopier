@@ -262,6 +262,22 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .ask-compare th, .ask-compare td { text-align: left; padding: 4px 8px 4px 0; }
 .ask-compare th { color: var(--muted); font-weight: 500; }
 .chip.asking { background: var(--accent); color: var(--accent-ink); }
+#dlg-ask { width: min(580px, calc(100vw - 32px)); }
+.ask-exit { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* Notes inside dialogs: what an option will do to the user's files. */
+.note { font-size: 12.5px; margin: 10px 0 0; color: var(--muted); }
+.warn-note { color: var(--text); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 8px; padding: 7px 10px; }
+button.link { border-color: transparent; background: transparent; padding-inline: 4px; text-decoration: underline; text-underline-offset: 3px; }
+button.link:hover { border-color: transparent; text-decoration-thickness: 2px; }
+
+/* A move deletes the originals: its label wears the warning tone. */
+.kind.move, .mini-queue li .k.move { color: var(--warn); }
+
+/* Failed jobs are never summed up as "finished". */
+.has-errors { color: var(--danger) !important; font-weight: 600; }
+.mini-queue li.failed { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: var(--danger-soft); }
+.mini-queue li.failed .st { color: var(--danger); }
 
 /* ------------------------------------------------------------ compact view */
 .small-inline { font-size: 12px; }

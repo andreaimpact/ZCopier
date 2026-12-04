@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Fixed: in the "The file already exists" dialog, pressing Enter cancelled the whole job; focus now starts on Keep both, Enter no longer submits from the checkbox, and "Cancel the job…" sits apart and asks first.
+- Changed: the conflict dialog makes Keep both the main choice instead of Replace, shows exact byte sizes when the rounded sizes look the same, and for a move explains what Skip, Replace and Keep both do to the original.
+- Added: the New job dialog explains, when Move is selected, that originals are deleted only at the end after each copied file is checked; move jobs are labelled in the warning colour.
+- Added: cancelling or removing a job that has started asks first and says what happens to the files already copied (and, for a move, that nothing is deleted from the source).
+- Fixed: once the queue is done, a job with errors is no longer hidden behind "All jobs have finished": the full view and the compact view say how many jobs had errors, and the compact view keeps failed jobs listed with Retry.
+
 ## [0.4.0] - 2026-12-04
 
 - Added: presets (Settings → Presets): saved copy or move jobs with a destination folder (Browse…), and a position in the queue (no queue, end, top); they appear at the top of the Zcopier submenu when right-clicking files in File Explorer, with "Manage presets..." to open them in Settings (#11).
