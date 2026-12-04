@@ -107,9 +107,15 @@ fn context_and_drag_drop_menus() {
         assert_eq!(verb_of(&cm, 1), "zcopier.moveto");
         let sub = GetSubMenu(menu, 2);
         assert!(!sub.is_invalid());
-        assert_eq!(GetMenuItemCount(sub), 5); // 2 "in fondo" + separator + 2 "in cima"
-        assert_eq!(verb_of(&cm, 2), "zcopier.copyto.end");
-        assert_eq!(verb_of(&cm, 4), "zcopier.copyto.top");
+        // 2 "in fondo" + separator + 2 "in cima" + separator + "Manage presets..."
+        // (no presets saved on the test machine unless the preset test runs).
+        let n = GetMenuItemCount(sub);
+        assert!(n == 7 || n > 8, "{n}");
+        if n == 7 {
+            assert_eq!(verb_of(&cm, 2), "zcopier.copyto.end");
+            assert_eq!(verb_of(&cm, 4), "zcopier.copyto.top");
+            assert_eq!(verb_of(&cm, 6), "zcopier.presets");
+        }
         // CMF_DEFAULTONLY adds nothing.
         let empty = CreatePopupMenu().unwrap();
         cm.QueryContextMenu(empty, 0, 100, 200, 1).unwrap();
@@ -231,4 +237,41 @@ fn default_handler_takes_plain_drop() {
     assert!(on.2 == "zcopier.movehere" || on.2 == "zcopier.copyhere", "{}", on.2);
     assert_eq!(full_off, "", "switched off: Windows keeps the default");
     assert_eq!(full_on, on.2, "full menu: the same Zcopier item is the default");
+}
+
+/// Presets saved by the app (HKCU\Software\Zcopier Presets) come first in the
+/// Zcopier submenu, under a heading. Writes to HKCU, so it only runs when asked.
+#[test]
+fn presets_in_the_submenu() {
+    if std::env::var("ZCOPIER_TEST_REGISTER").as_deref() != Ok("1") {
+        return;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let m = load();
+    let (base, _dir, file) = temp_tree("presets");
+    let key = r"HKCU\Software\Zcopier";
+    let value = "copy\tnow\tC:\\Backup\tCopy to Backup & more|move\ttop\tD:\\Archive\tMove to Archive|bad line";
+    reg(&["add", key, "/v", "Presets", "/t", "REG_MULTI_SZ", "/s", "|", "/d", value, "/f"]);
+    let ext = extension(m, CLSID_CONTEXT_MENU);
+    let (count, verbs) = unsafe {
+        ext.Initialize(None, &data_object(&file), HKEY::default()).unwrap();
+        let menu = CreatePopupMenu().unwrap();
+        let cm: IContextMenu = ext.cast().unwrap();
+        cm.QueryContextMenu(menu, 0, 100, 0x7fff, 0).unwrap();
+        let sub = GetSubMenu(menu, 2);
+        let count = GetMenuItemCount(sub);
+        let verbs: Vec<String> = (0..9).map(|i| verb_of(&cm, i)).collect();
+        let _ = DestroyMenu(menu);
+        (count, verbs)
+    };
+    reg(&["delete", key, "/v", "Presets", "/f"]);
+    let _ = std::fs::remove_dir_all(base);
+    // heading + 2 presets + separator + 2 end + separator + 2 top + separator + manage
+    assert_eq!(count, 11);
+    assert_eq!(verbs[2], "zcopier.preset.0");
+    assert_eq!(verbs[3], "zcopier.preset.1");
+    assert_eq!(verbs[4], "zcopier.copyto.end");
+    assert_eq!(verbs[8], "zcopier.presets");
 }

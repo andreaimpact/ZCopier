@@ -9,6 +9,7 @@ mod thumb;
 mod update;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use zcopier_core::i18n::{self, tr};
 use zcopier_core::jobfile::{parse_args, JobRequest};
+use zcopier_core::presets::Preset;
 use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobKind, JobSpec, JobStatus, Position, QueueView};
 use zcopier_core::queue::{Executor, Queue};
 
@@ -50,11 +52,13 @@ struct Settings {
     on_finish: FinishAction,
     /// The same when some files could not be transferred ("nothing" counts as "notify").
     on_finish_errors: FinishAction,
+    /// Saved jobs shown in the File Explorer menu (Settings → Presets).
+    presets: Vec<Preset>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open, presets: Vec::new() }
     }
 }
 
@@ -66,6 +70,9 @@ struct AppState {
     settings_path: Option<PathBuf>,
     /// Window size before switching to the compact view, to restore it.
     normal_size: Mutex<Option<tauri::LogicalSize<f64>>>,
+    /// "Manage presets..." from File Explorer: open Settings at the presets
+    /// as soon as the page asks (it may still be loading).
+    open_presets: AtomicBool,
 }
 
 impl AppState {
@@ -178,6 +185,12 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
 }
 
 fn handle_args(app: &tauri::AppHandle, args: &[String]) {
+    if args.iter().any(|a| a == "--presets") {
+        app.state::<AppState>().open_presets.store(true, Ordering::SeqCst);
+        bring_to_front(app);
+        let _ = app.emit("open-presets", ());
+        return;
+    }
     if args.iter().any(|a| a == "--minimized") && args.len() == 2 {
         return; // started with Windows while already running: nothing to do
     }
@@ -321,6 +334,7 @@ fn set_settings(state: tauri::State<AppState>, settings: Settings) -> CmdResult<
     state.queue.set_parallel_by_disk(settings.parallel_by_disk);
     i18n::set(i18n::resolve(&settings.language));
     shell::set_language(&settings.language);
+    shell::set_presets(&settings.presets);
     if let Ok(mut s) = state.settings.lock() {
         *s = settings.clone();
     }
@@ -361,6 +375,18 @@ async fn pick_files(app: tauri::AppHandle) -> Vec<String> {
         .filter_map(|p| p.into_path().ok())
         .map(|p| p.display().to_string())
         .collect()
+}
+
+/// Whether each folder exists (presets warn about a missing destination).
+#[tauri::command]
+fn folders_exist(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().map(|p| !p.trim().is_empty() && std::path::Path::new(p.trim()).is_dir()).collect()
+}
+
+/// True once after "Manage presets..." in File Explorer.
+#[tauri::command]
+fn take_open_presets(state: tauri::State<AppState>) -> bool {
+    state.open_presets.swap(false, Ordering::SeqCst)
 }
 
 #[tauri::command]
@@ -580,7 +606,14 @@ fn main() {
             queue.set_parallel_by_disk(settings.parallel_by_disk);
             i18n::set(i18n::resolve(&settings.language));
             shell::set_language(&settings.language);
-            app.manage(AppState { queue: queue.clone(), settings: Mutex::new(settings), settings_path, normal_size: Mutex::new(None) });
+            shell::set_presets(&settings.presets);
+            app.manage(AppState {
+                queue: queue.clone(),
+                settings: Mutex::new(settings),
+                settings_path,
+                normal_size: Mutex::new(None),
+                open_presets: AtomicBool::new(false),
+            });
 
             // Notification-area icon: click to open, menu to pause or quit.
             let open_i = MenuItem::with_id(app, "open", tr("Open Zcopier", "Apri Zcopier"), true, None::<&str>)?;
@@ -769,6 +802,8 @@ fn main() {
             pick_folders,
             pick_files,
             open_folder,
+            folders_exist,
+            take_open_presets,
             shell_status,
             shell_install,
             get_autostart,

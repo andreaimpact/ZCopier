@@ -3,6 +3,7 @@
 pub mod i18n;
 pub mod jobfile;
 pub mod model;
+pub mod presets;
 pub mod queue;
 
 #[cfg(windows)]

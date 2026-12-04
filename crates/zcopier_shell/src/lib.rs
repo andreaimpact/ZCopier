@@ -17,6 +17,10 @@
 #![cfg(windows)]
 #![allow(non_snake_case)]
 
+mod icons;
+
+use icons::Icon;
+
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -34,7 +38,7 @@ use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::ReleaseStgMedium;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
@@ -44,7 +48,7 @@ use windows::Win32::UI::Shell::{
     CMINVOKECOMMANDINFO, HDROP, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, InsertMenuW, SetMenuDefaultItem, HMENU, MF_BYPOSITION, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, InsertMenuW, SetMenuDefaultItem, HMENU, MF_BYPOSITION, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
 };
 
 /// {1FDFEAE5-AA6E-48E6-A628-17C12F333856}
@@ -263,6 +267,10 @@ enum Op {
     /// Drop targets (right-button drag, or plain drag when Zcopier is the default).
     CopyHere,
     MoveHere,
+    /// A preset from Settings, by index in `State::presets`.
+    Preset(u8),
+    /// Opens Zcopier's Settings at the presets.
+    ManagePresets,
 }
 
 /// Where the job goes in Zcopier's queue (same names as the job file).
@@ -327,6 +335,21 @@ fn tr(en: &'static str, it: &'static str) -> &'static str {
 }
 
 impl Command {
+    fn icon(&self, clipboard_is_move: bool) -> Icon {
+        match self.op {
+            Op::CopyTo | Op::CopyHere => Icon::Copy,
+            Op::MoveTo | Op::MoveHere => Icon::Move,
+            Op::PasteInto | Op::PasteHere if clipboard_is_move => Icon::Move,
+            Op::PasteInto | Op::PasteHere => Icon::Copy,
+            Op::ManagePresets => Icon::Gear,
+            Op::Preset(_) => match self.pos {
+                Pos::Now => Icon::Now,
+                Pos::End => Icon::End,
+                Pos::Top => Icon::Top,
+            },
+        }
+    }
+
     fn label(&self, clipboard_is_move: bool) -> &'static str {
         let m = clipboard_is_move;
         match (self.op, self.pos) {
@@ -346,6 +369,9 @@ impl Command {
             (Op::MoveHere, Pos::Now) => tr("Move here with Zcopier", "Sposta qui con Zcopier"),
             (Op::CopyHere, _) => tr("Copy here", "Copia qui"),
             (Op::MoveHere, _) => tr("Move here", "Sposta qui"),
+            (Op::ManagePresets, _) => tr("Manage presets...", "Gestisci preset..."),
+            // Named by the user: the menu code writes the label itself.
+            (Op::Preset(_), _) => "",
         }
     }
 
@@ -357,6 +383,8 @@ impl Command {
             Op::PasteHere => "paste",
             Op::CopyHere => "copyhere",
             Op::MoveHere => "movehere",
+            Op::Preset(i) => return format!("zcopier.preset.{i}"),
+            Op::ManagePresets => return "zcopier.presets".to_string(),
         };
         match self.pos {
             Pos::Now => format!("zcopier.{op}"),
@@ -366,6 +394,9 @@ impl Command {
     }
 
     fn help(&self) -> &'static str {
+        if self.op == Op::ManagePresets {
+            return tr("Create and change presets in Zcopier's settings", "Crea e modifica i preset nelle impostazioni di Zcopier");
+        }
         match self.pos {
             Pos::Now => tr("Start the transfer with Zcopier right away", "Avvia subito il trasferimento con Zcopier"),
             Pos::End => tr("Add the transfer at the end of the Zcopier queue", "Aggiunge il trasferimento in fondo alla coda di Zcopier"),
@@ -391,6 +422,76 @@ struct State {
     preferred_effect: Option<u32>,
     /// Commands by offset from `idCmdFirst`.
     commands: Vec<Command>,
+    /// Presets read from the registry when the menu was built.
+    presets: Vec<Preset>,
+}
+
+/// A preset as the app writes it to HKCU\Software\Zcopier `Presets`
+/// (format in `zcopier_core::presets`, parsed here without that crate).
+#[derive(Clone, Debug)]
+struct Preset {
+    is_move: bool,
+    pos: Pos,
+    dest: PathBuf,
+    name: String,
+}
+
+fn parse_preset(line: &str) -> Option<Preset> {
+    let mut f = line.splitn(4, '\t');
+    let is_move = match f.next()? {
+        "copy" => false,
+        "move" => true,
+        _ => return None,
+    };
+    let pos = match f.next()? {
+        "now" => Pos::Now,
+        "end" => Pos::End,
+        "top" => Pos::Top,
+        _ => return None,
+    };
+    let dest = f.next()?;
+    let name = f.next()?.to_string();
+    if dest.is_empty() {
+        return None;
+    }
+    Some(Preset { is_move, pos, dest: PathBuf::from(dest), name })
+}
+
+/// At most this many presets in the menu (the app writes no more anyway).
+const MAX_PRESETS: usize = 8;
+
+fn read_presets() -> Vec<Preset> {
+    let mut size: u32 = 0;
+    unsafe {
+        let r = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Zcopier"), w!("Presets"), RRF_RT_REG_MULTI_SZ, None, None, Some(&mut size));
+        if r != ERROR_SUCCESS || size == 0 || size > 256 * 1024 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; size as usize / 2 + 1];
+        let r = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Zcopier"),
+            w!("Presets"),
+            RRF_RT_REG_MULTI_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            Some(&mut size),
+        );
+        if r != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        buf.truncate(size as usize / 2);
+        buf.split(|&c| c == 0)
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| parse_preset(&String::from_utf16_lossy(s)))
+            .take(MAX_PRESETS)
+            .collect()
+    }
+}
+
+/// Menu text: '&' would underline the next letter.
+fn menu_text(s: &str) -> String {
+    s.replace('&', "&&")
 }
 
 #[implement(IShellExtInit, IContextMenu)]
@@ -616,6 +717,7 @@ unsafe fn insert_block(
     for c in direct {
         let label = wide(c.label(is_move));
         InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_STRING, (idcmdfirst + st.commands.len() as u32) as usize, PCWSTR(label.as_ptr()))?;
+        icons::set(hmenu, pos, true, c.icon(is_move));
         st.commands.push(*c);
         pos += 1;
     }
@@ -625,15 +727,40 @@ unsafe fn insert_block(
         append_items(sub, &items, st, idcmdfirst, is_move)?;
         let title = wide(g.title);
         InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, PCWSTR(title.as_ptr()))?;
+        icons::set(hmenu, pos, true, Icon::Badge);
         pos += 1;
     }
     Ok(pos)
 }
 
-/// The "Zcopier" submenu: items grouped by where they put the job, with
-/// headings-as-separators between "in fondo" and "in cima".
-unsafe fn insert_queue_submenu(hmenu: HMENU, pos: u32, items: &[Command], st: &mut State, idcmdfirst: u32, is_move: bool) -> Result<()> {
+/// The "Zcopier" submenu: the presets first (when `with_presets`), then the
+/// items grouped by where they put the job, separated between "end" and "top",
+/// and last "Manage presets...".
+unsafe fn insert_queue_submenu(
+    hmenu: HMENU,
+    pos: u32,
+    items: &[Command],
+    st: &mut State,
+    idcmdfirst: u32,
+    is_move: bool,
+    with_presets: bool,
+) -> Result<()> {
     let sub = CreatePopupMenu()?;
+    if with_presets && !st.presets.is_empty() {
+        // A heading, as in the settings: greyed out, never chosen.
+        let heading = wide(tr("Presets", "Preset"));
+        AppendMenuW(sub, MF_STRING | MF_GRAYED | MF_DISABLED, 0, PCWSTR(heading.as_ptr()))?;
+        for i in 0..st.presets.len() {
+            let p = &st.presets[i];
+            let label = wide(&format!("{}\t{}", menu_text(&p.name), pos_text(p.pos)));
+            let c = cmd(Op::Preset(i as u8), p.pos);
+            let id = idcmdfirst + st.commands.len() as u32;
+            AppendMenuW(sub, MF_STRING, id as usize, PCWSTR(label.as_ptr()))?;
+            icons::set(sub, id, false, c.icon(is_move));
+            st.commands.push(c);
+        }
+        AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null())?;
+    }
     let mut last: Option<Pos> = None;
     for c in items {
         if last.is_some() && last != Some(c.pos) {
@@ -649,8 +776,27 @@ unsafe fn insert_queue_submenu(hmenu: HMENU, pos: u32, items: &[Command], st: &m
         st.commands.push(*c);
         last = Some(c.pos);
     }
+    if with_presets {
+        AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null())?;
+        let c = cmd(Op::ManagePresets, Pos::Now);
+        let id = idcmdfirst + st.commands.len() as u32;
+        let label = wide(c.label(is_move));
+        AppendMenuW(sub, MF_STRING, id as usize, PCWSTR(label.as_ptr()))?;
+        icons::set(sub, id, false, Icon::Gear);
+        st.commands.push(c);
+    }
     InsertMenuW(hmenu, pos, MF_BYPOSITION | MF_POPUP, sub.0 as usize, w!("Zcopier"))?;
+    icons::set(hmenu, pos, true, Icon::Badge);
     Ok(())
+}
+
+/// Short note on the right of a preset: when its job starts.
+fn pos_text(pos: Pos) -> &'static str {
+    match pos {
+        Pos::Now => tr("now", "subito"),
+        Pos::End => tr("end of queue", "in fondo alla coda"),
+        Pos::Top => tr("top of queue", "in cima alla coda"),
+    }
 }
 
 const MAX_ITEMS: u32 = 16;
@@ -723,7 +869,7 @@ impl IContextMenu_Impl for Extension_Impl {
                         items: vec![cmd(Op::PasteHere, Pos::End), cmd(Op::PasteHere, Pos::Top)],
                     }];
                     let pos = insert_block(hmenu, indexmenu, &[cmd(Op::PasteHere, Pos::Now)], &[], &mut st, idcmdfirst, is_move)?;
-                    insert_queue_submenu(hmenu, pos, &groups[0].items, &mut st, idcmdfirst, is_move)?;
+                    insert_queue_submenu(hmenu, pos, &groups[0].items, &mut st, idcmdfirst, is_move, false)?;
                 }
                 Mode::ContextMenu => {
                     // Right-click on files: direct "copy/move with Zcopier..." plus a queue submenu.
@@ -735,7 +881,12 @@ impl IContextMenu_Impl for Extension_Impl {
                     if paste {
                         items.extend([cmd(Op::PasteInto, Pos::Now), cmd(Op::PasteInto, Pos::End), cmd(Op::PasteInto, Pos::Top)]);
                     }
-                    insert_queue_submenu(hmenu, pos, &items, &mut st, idcmdfirst, is_move)?;
+                    // Presets, as many as the command ids left allow.
+                    let mut presets = read_presets();
+                    let used = st.commands.len() + items.len() + 1; // + "Manage presets..."
+                    presets.truncate((max as usize).saturating_sub(used));
+                    st.presets = presets;
+                    insert_queue_submenu(hmenu, pos, &items, &mut st, idcmdfirst, is_move, true)?;
                 }
             }
         }
@@ -758,6 +909,17 @@ impl IContextMenu_Impl for Extension_Impl {
         let Some(cmd) = cmd else { return Err(E_FAIL.into()) };
         let pos = cmd.pos;
         let job = match cmd.op {
+            Op::ManagePresets => return start_app(&["--presets"]).map_err(|_| Error::from(E_FAIL)),
+            Op::Preset(i) => {
+                let Some(p) = st.presets.get(i as usize) else { return Err(E_FAIL.into()) };
+                Job {
+                    op: if p.is_move { "move" } else { "copy" },
+                    dest: Some(p.dest.clone()),
+                    sources: st.files.clone(),
+                    clear_clipboard: false,
+                    pos: p.pos,
+                }
+            }
             Op::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
             Op::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
             Op::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, pos },
@@ -838,18 +1000,17 @@ fn launch(job: &Job) -> std::io::Result<()> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let file = dir.join(format!("job-{}-{stamp}.zcj", std::process::id()));
     std::fs::write(&file, job_text(job))?;
+    let file_arg = file.display().to_string();
+    start_app(&["--job", &file_arg]).inspect_err(|_| {
+        let _ = std::fs::remove_file(&file);
+    })
+}
+
+fn start_app(args: &[&str]) -> std::io::Result<()> {
     // Let the app bring its window (or folder picker) to the front.
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
     const DETACHED_PROCESS: u32 = 0x0000_0008;
-    std::process::Command::new(app_path())
-        .arg("--job")
-        .arg(&file)
-        .creation_flags(DETACHED_PROCESS)
-        .spawn()
-        .map(|_| ())
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&file);
-        })
+    std::process::Command::new(app_path()).args(args).creation_flags(DETACHED_PROCESS).spawn().map(|_| ())
 }

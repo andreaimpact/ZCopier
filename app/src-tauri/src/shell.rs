@@ -5,6 +5,7 @@
 //! HKEY_CURRENT_USER, so no admin rights are needed.
 
 use serde::Serialize;
+use zcopier_core::presets::Preset;
 
 /// Must match `CLSID_CONTEXT_MENU` in the zcopier_shell crate.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -103,6 +104,39 @@ mod imp {
         let _ = reg(&["add", SETTINGS_KEY, "/v", "Language", "/t", "REG_SZ", "/d", setting, "/f"]);
     }
 
+    /// Read by zcopier_shell.dll at every right-click: the visible presets,
+    /// one string each (format in `zcopier_core::presets`).
+    pub fn set_presets(presets: &[Preset]) {
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_MULTI_SZ,
+            REG_OPTION_NON_VOLATILE,
+        };
+        let lines = zcopier_core::presets::registry_lines(presets);
+        unsafe {
+            let mut key = HKEY::default();
+            if RegCreateKeyExW(HKEY_CURRENT_USER, w!("Software\\Zcopier"), 0, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None)
+                != ERROR_SUCCESS
+            {
+                return;
+            }
+            if lines.is_empty() {
+                let _ = RegDeleteValueW(key, w!("Presets"));
+            } else {
+                let mut data: Vec<u16> = Vec::new();
+                for l in &lines {
+                    data.extend(l.encode_utf16());
+                    data.push(0);
+                }
+                data.push(0);
+                let bytes = std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2);
+                let _ = RegSetValueExW(key, w!("Presets"), 0, REG_MULTI_SZ, Some(bytes));
+            }
+            let _ = RegCloseKey(key);
+        }
+    }
+
     pub fn set_installed(install: bool) -> Result<(), String> {
         let dll = dll_path();
         if !dll.exists() {
@@ -154,6 +188,8 @@ mod imp {
     }
 
     pub fn set_language(_setting: &str) {}
+
+    pub fn set_presets(_presets: &[Preset]) {}
 }
 
-pub use imp::{autostart_enabled, default_handler_enabled, set_autostart, set_default_handler, set_installed, set_language, status};
+pub use imp::{autostart_enabled, default_handler_enabled, set_autostart, set_default_handler, set_installed, set_language, set_presets, status};
