@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
 - Fixed: in the "The file already exists" dialog, pressing Enter cancelled the whole job; focus now starts on Keep both, Enter no longer submits from the checkbox, and "Cancel the job…" sits apart and asks first.
 - Changed: the conflict dialog makes Keep both the main choice instead of Replace, shows exact byte sizes when the rounded sizes look the same, and for a move explains what Skip, Replace and Keep both do to the original.
 - Added: the New job dialog explains, when Move is selected, that originals are deleted only at the end after each copied file is checked; move jobs are labelled in the warning colour.
