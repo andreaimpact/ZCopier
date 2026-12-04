@@ -28,7 +28,7 @@
     <span data-i18n><b>Zcopier <span id="upd-banner-ver"></span></b> is available.</span>
     <button type="button" class="primary" id="upd-banner-install">Install</button>
     <button type="button" id="upd-banner-notes">What's new</button>
-    <button type="button" class="ib" id="upd-banner-close" title="Later" aria-label="Later">✕</button>
+    <button type="button" class="ib" id="upd-banner-close" data-icon="remove" title="Later" aria-label="Later"></button>
   </div>
   <!-- Compact view: whole queue, current job, collapsible list of the rest -->
   <section id="mini" class="mini" aria-label="Compact view">
@@ -118,9 +118,9 @@
       <select id="new-conflict"></select>
       <label class="field-label" for="new-position">When</label>
       <select id="new-position">
-        <option value="end">At the end of the queue</option>
-        <option value="top">At the top of the queue (starts as soon as a slot is free)</option>
-        <option value="now">Now, even if another job is running</option>
+        <option value="end">End of queue</option>
+        <option value="top">Top of queue (starts as soon as a slot is free)</option>
+        <option value="now">Start now, even if another job is running</option>
       </select>
       <p id="new-error" class="error" hidden></p>
       <div class="row end">
@@ -303,14 +303,14 @@
       <div class="controls">
         <select class="conflict" title="If a file already exists"></select>
         <div class="btns">
-          <button class="b-up icon" title="Move up">▲</button>
-          <button class="b-down icon" title="Move down">▼</button>
+          <button class="b-up icon" data-icon="up" title="Move up" aria-label="Move up"></button>
+          <button class="b-down icon" data-icon="down" title="Move down" aria-label="Move down"></button>
           <button class="b-pause" title="Pause">Pause</button>
           <button class="b-resume" title="Resume">Resume</button>
           <button class="b-retry" title="Queue again">Retry</button>
           <button class="b-open" title="Open the destination folder">Open folder</button>
           <button class="b-cancel" title="Cancel the job">Cancel</button>
-          <button class="b-remove icon" title="Remove from the list">✕</button>
+          <button class="b-remove icon" data-icon="remove" title="Remove from the list" aria-label="Remove from the list"></button>
         </div>
       </div>
     </li>

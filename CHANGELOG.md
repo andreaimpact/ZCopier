@@ -14,6 +14,9 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 - Changed: queued jobs take a single line; their buttons appear on hover or keyboard focus.
 - Changed: a job where only some files failed keeps a done-coloured bar (the red "With errors" label stays); finished jobs show files and size copied and an "Open folder" button.
 - Changed: toolbar buttons have icons; in a narrow window they show icons only, so the header stays on one row. "Pause queue" is disabled when nothing is waiting.
+- Changed: the same choices have the same names everywhere: Replace, Replace if newer, Keep both, Skip, Ask me for existing files; Start now, Top of queue, End of queue for the position.
+- Changed: one set of drawn icons replaces the ▲ ▼ ✕ ⚙ characters and the emoji in the presets list.
+- Changed: light and dark themes share the same type and shapes (no uppercase titles, bold buttons or glow only in dark); the logo is mint in both; text uses four sizes.
 - Fixed: once the queue is done, a job with errors is no longer hidden behind "All jobs have finished": the full view and the compact view say how many jobs had errors, and the compact view keeps failed jobs listed with Retry.
 
 ## [0.4.0] - 2026-12-04

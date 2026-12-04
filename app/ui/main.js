@@ -10,10 +10,10 @@ const $ = (sel) => document.querySelector(sel);
 
 const CONFLICTS = [
   ["ask", t("Ask me")],
-  ["rename", t("Keep both (rename)")],
+  ["rename", t("Keep both")],
   ["skip", t("Skip")],
-  ["overwrite-if-newer", t("Overwrite if newer")],
-  ["overwrite", t("Always overwrite")],
+  ["overwrite-if-newer", t("Replace if newer")],
+  ["overwrite", t("Replace")],
 ];
 
 const STATUS_LABEL = {
@@ -298,6 +298,9 @@ const ICONS = {
   pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
   play: '<path d="M5 3.2v9.6L12.5 8z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="4" y="4" width="8" height="8" rx="1.2"/>',
+  edit: '<path d="M10.5 2.5l3 3-7.5 7.5H3v-3z"/>',
+  eye: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>',
+  eyeOff: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><path d="M2.5 13.5l11-11"/>',
   clear: '<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.5h6.6l.7-8.5"/>',
   compact: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 9.5h6"/>',
   remove: '<path d="M4 4l8 8M12 4l-8 8"/>',
@@ -323,7 +326,7 @@ function setIcon(btn, name, title) {
   }
 }
 
-document.querySelectorAll(".ib[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
+document.querySelectorAll(".ib[data-icon], .icon[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
 
 /// Toolbar button: icon plus a label that hides when the window is narrow,
 /// where the title and aria-label still name it.
@@ -487,6 +490,7 @@ async function fitWindow() {
 function createRow(id) {
   const el = $("#tpl-job").content.firstElementChild.cloneNode(true);
   el.dataset.id = id;
+  el.querySelectorAll("[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
   const act = (a) => () => invoke("job_action", { id, action: a }).then(refresh);
   el.querySelector(".b-pause").onclick = act("pause");
   el.querySelector(".b-resume").onclick = act("resume");
@@ -627,7 +631,7 @@ function updateRow(el, job, index) {
   show(".b-down", !finished);
   el.querySelector(".b-up").disabled = index === 0;
   el.querySelector(".b-down").disabled = index === queue.jobs.length - 1;
-  el.querySelector(".b-remove").title = finished ? t("Remove from the list") : t("Cancel and remove from the list");
+  setIcon(el.querySelector(".b-remove"), "remove", finished ? t("Remove from the list") : t("Cancel and remove from the list"));
 }
 
 async function refresh() {
@@ -776,8 +780,8 @@ function renderSources() {
     span.title = p;
     const del = document.createElement("button");
     del.type = "button";
-    del.textContent = "✕";
-    del.title = t("Remove");
+    del.className = "ib";
+    setIcon(del, "remove", t("Remove"));
     del.onclick = () => { newSources.splice(i, 1); renderSources(); };
     li.append(span, del);
     return li;
@@ -795,9 +799,8 @@ function renderExtraDests() {
     span.textContent = d;
     const x = document.createElement("button");
     x.type = "button";
-    x.className = "icon";
-    x.textContent = "✕";
-    x.title = t("Remove this destination");
+    x.className = "ib";
+    setIcon(x, "remove", t("Remove this destination"));
     x.onclick = () => { extraDests.splice(i, 1); renderExtraDests(); };
     li.append(span, x);
     return li;
@@ -1094,7 +1097,7 @@ const PRESET_ICONS = {
   top: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="#2fa37f" d="M2 14h2.6L8 10.6l3.4 3.4H14L8 8zm0-6h2.6L8 4.6 11.4 8H14L8 2z"/></svg>',
 };
 const POSITIONS = [
-  ["now", t("No queue"), t("Starts right away, even if another job is running")],
+  ["now", t("Start now"), t("Starts right away, even if another job is running")],
   ["end", t("End of queue"), t("Waits after the jobs already waiting")],
   ["top", t("Top of queue"), t("First of the waiting jobs: starts as soon as a slot is free")],
 ];
@@ -1140,11 +1143,11 @@ function renderPresetList() {
         ${presetMissing[i] ? `<div class="pr-warn">${escHtml(t("This folder does not exist: the job would fail."))}</div>` : ""}
       </div>
       <div class="pr-acts">
-        <button type="button" data-a="up" data-i="${i}" ${i ? "" : "disabled"} title="${escHtml(t("Move up"))}" aria-label="${escHtml(t("Move up"))}">▲</button>
-        <button type="button" data-a="down" data-i="${i}" ${i < list.length - 1 ? "" : "disabled"} title="${escHtml(t("Move down"))}" aria-label="${escHtml(t("Move down"))}">▼</button>
-        <button type="button" data-a="vis" data-i="${i}" title="${escHtml(p.visible === false ? t("Hidden in the menu") : t("Shown in the menu"))}" aria-label="${escHtml(t("Show in the menu"))}">${p.visible === false ? "◌" : "👁"}</button>
-        <button type="button" data-a="edit" data-i="${i}" title="${escHtml(t("Edit"))}" aria-label="${escHtml(t("Edit"))}">✎</button>
-        <button type="button" data-a="del" data-i="${i}" title="${escHtml(t("Delete"))}" aria-label="${escHtml(t("Delete"))}">🗑</button>
+        <button type="button" data-a="up" data-i="${i}" ${i ? "" : "disabled"} title="${escHtml(t("Move up"))}" aria-label="${escHtml(t("Move up"))}">${icon("up")}</button>
+        <button type="button" data-a="down" data-i="${i}" ${i < list.length - 1 ? "" : "disabled"} title="${escHtml(t("Move down"))}" aria-label="${escHtml(t("Move down"))}">${icon("down")}</button>
+        <button type="button" data-a="vis" data-i="${i}" title="${escHtml(p.visible === false ? t("Hidden in the menu") : t("Shown in the menu"))}" aria-label="${escHtml(t("Show in the menu"))}" aria-pressed="${p.visible !== false}">${icon(p.visible === false ? "eyeOff" : "eye")}</button>
+        <button type="button" data-a="edit" data-i="${i}" title="${escHtml(t("Edit"))}" aria-label="${escHtml(t("Edit"))}">${icon("edit")}</button>
+        <button type="button" data-a="del" data-i="${i}" title="${escHtml(t("Delete"))}" aria-label="${escHtml(t("Delete"))}">${icon("clear")}</button>
       </div>
     </div>`).join("");
 }
