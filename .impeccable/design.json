@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T22:45:00Z",
+  "title": "Design System: Zcopier",
+  "extensions": {
+    "colorMeta": {
+      "brand-mint": { "role": "primary", "displayName": "Signal Mint", "tonalRamp": ["#062018", "#0b3a2a", "#11744e", "#1fa874", "#3ddc9f", "#7fe8bf", "#b9f3dc", "#e6fbf2"] },
+      "accent-light": { "role": "primary", "displayName": "Deep Mint" },
+      "accent-soft-light": { "role": "primary", "displayName": "Mint Wash" },
+      "brand-ink": { "role": "primary", "displayName": "Mint Ink" },
+      "warn-light": { "role": "secondary", "displayName": "Amber" },
+      "danger-light": { "role": "secondary", "displayName": "Alarm Red" },
+      "bg-light": { "role": "neutral", "displayName": "Paper" },
+      "bg-dark": { "role": "neutral", "displayName": "Night" }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Headline", "purpose": "App name and dialog titles." },
+      "title": { "displayName": "Title", "purpose": "Job titles and time left." },
+      "secondary": { "displayName": "Secondary", "purpose": "Stats, paths, notes; tabular figures." },
+      "label": { "displayName": "Label", "purpose": "Chips and kind labels." }
+    },
+    "shadows": [
+      { "name": "dialog-dark", "value": "0 20px 60px rgba(0, 0, 0, 0.6)", "purpose": "Dialogs in the dark theme only." }
+    ],
+    "motion": [
+      { "name": "bar-fill", "value": "width 0.25s", "purpose": "Progress fill updates." }
+    ],
+    "breakpoints": [
+      { "name": "narrow-controls", "value": "640px" },
+      { "name": "icon-toolbar", "value": "700px" }
+    ]
+  },
+  "components": [
+    { "name": "Primary Button", "kind": "button", "refersTo": "button-primary", "description": "The one main action of a view.", "html": "<button class=\"ds-btn-primary\">Keep both</button>", "css": ".ds-btn-primary { background: #11744e; color: #fff; border: 1px solid #11744e; border-radius: 7px; padding: 5px 11px; font: 600 14px 'Segoe UI', system-ui, sans-serif; cursor: pointer; } .ds-btn-primary:focus-visible { outline: 2px solid #11744e; outline-offset: 1px; }" },
+    { "name": "Secondary Button", "kind": "button", "refersTo": "button-secondary", "description": "Every other action.", "html": "<button class=\"ds-btn\">Skip</button>", "css": ".ds-btn { background: #fff; color: #1c2321; border: 1px solid #dfe3e0; border-radius: 7px; padding: 5px 11px; font: 14px 'Segoe UI', system-ui, sans-serif; cursor: pointer; } .ds-btn:hover { border-color: #11744e; } .ds-btn:focus-visible { outline: 2px solid #11744e; outline-offset: 1px; }" },
+    { "name": "Running Chip", "kind": "chip", "refersTo": "chip-running", "description": "Job state label.", "html": "<span class=\"ds-chip\">Running</span>", "css": ".ds-chip { display: inline-block; background: #d9f7eb; color: #11744e; border-radius: 99px; padding: 1px 8px; font: 11.5px 'Segoe UI', system-ui, sans-serif; }" },
+    { "name": "Job Card", "kind": "card", "refersTo": "job-card", "description": "One job in the queue: title line with time left, route, bar.", "html": "<div class=\"ds-job\"><div class=\"ds-top\"><b>Vacanze 2026</b><span class=\"ds-lead\">9 s left</span></div><div class=\"ds-route\">→ E:\\Backup\\Foto</div><div class=\"ds-bar\"><i></i></div></div>", "css": ".ds-job { background: #fff; border: 1px solid #dfe3e0; border-radius: 10px; padding: 10px 12px; font: 14px 'Segoe UI', system-ui, sans-serif; color: #1c2321; width: 320px; } .ds-top { display: flex; gap: 8px; } .ds-lead { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; } .ds-route { font-size: 12.5px; color: #66706d; margin-top: 2px; } .ds-bar { height: 6px; background: #e8ebe9; border-radius: 99px; margin-top: 8px; overflow: hidden; } .ds-bar i { display: block; width: 47%; height: 100%; background: #11744e; }" },
+    { "name": "File Note", "kind": "custom", "description": "Amber note explaining what an option does to the user's files.", "html": "<p class=\"ds-note\">The originals are deleted only at the end, after each copied file has been checked.</p>", "css": ".ds-note { background: #fbecd6; border: 1px solid rgba(161, 92, 0, 0.35); border-radius: 8px; padding: 7px 10px; font: 12.5px 'Segoe UI', system-ui, sans-serif; color: #1c2321; margin: 0; }" }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Instrument",
+    "keyCharacteristics": ["Glanceable first: time left and percentage are the largest numbers on screen.", "One colour family: mint is the brand in both themes; its deep variant carries text and buttons in light.", "Honest states: errors are named in red at the end, never summed up as \"finished\".", "Quiet controls: buttons for jobs that haven't started appear on hover or focus."],
+    "rules": [
+      { "name": "The One Family Rule", "body": "Light and dark use the same hue for the accent. A colour that exists in only one theme is a bug.", "section": "colors" },
+      { "name": "The Mint Is Not Text Rule", "body": "Signal Mint never carries text on a light surface; use Deep Mint.", "section": "colors" },
+      { "name": "The Four Sizes Rule", "body": "Text uses 11.5, 12.5, 14 and 18px only.", "section": "typography" },
+      { "name": "The Number Up Front Rule", "body": "Time left is never smaller than the job title.", "section": "typography" },
+      { "name": "The No Halo Rule", "body": "No zero-offset coloured shadows; a focus ring or a border does that job.", "section": "elevation" }
+    ]
+  }
+}

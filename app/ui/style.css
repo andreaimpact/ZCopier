@@ -4,8 +4,8 @@
   --text: #1c2321;
   --muted: #66706d;
   --line: #dfe3e0;
-  --accent: #166e62;
-  --accent-soft: #d8ece8;
+  --accent: #11744e;
+  --accent-soft: #d9f7eb;
   --warn: #a15c00;
   --warn-soft: #fbecd6;
   --danger: #b3261e;
@@ -46,6 +46,8 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+::selection { background: color-mix(in srgb, var(--brand) 40%, transparent); color: var(--text); }
+:root { accent-color: var(--accent); caret-color: var(--accent); }
 
 html, body {
   margin: 0;
