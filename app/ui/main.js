@@ -10,10 +10,10 @@ const $ = (sel) => document.querySelector(sel);
 
 const CONFLICTS = [
   ["ask", t("Ask me")],
-  ["rename", t("Keep both (rename)")],
+  ["rename", t("Keep both")],
   ["skip", t("Skip")],
-  ["overwrite-if-newer", t("Overwrite if newer")],
-  ["overwrite", t("Always overwrite")],
+  ["overwrite-if-newer", t("Replace if newer")],
+  ["overwrite", t("Replace")],
 ];
 
 const STATUS_LABEL = {
@@ -111,20 +111,45 @@ function render() {
 
   const pending = queue.jobs.filter((j) => !["done", "failed", "cancelled"].includes(j.status));
   const active = queue.jobs.filter((j) => j.status === "running");
+  const failed = queue.jobs.filter((j) => j.status === "failed").length;
   let summary = t("No transfers in the queue");
   if (pending.length) {
     const speed = active.reduce((a, j) => a + j.bytesPerSec, 0);
     summary = pending.length === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending.length });
     if (active.length) summary += ` · ${fmtBytes(speed)}/s`;
     if (queue.paused) summary += ` · ${t("queue paused")}`;
+    if (failed) summary += ` · ${withErrors(failed)}`;
   } else if (queue.jobs.length) {
-    summary = t("All jobs have finished");
+    summary = finishedSummary();
   }
   $("#summary").textContent = summary;
+  $("#summary").classList.toggle("has-errors", failed > 0 && !pending.length);
   renderQueuePanel(pending.length > 0);
   if (document.body.classList.contains("compact")) renderMini();
-  $("#btn-pause-all").textContent = queue.paused ? t("Resume queue") : t("Pause queue");
+  const pa = $("#btn-pause-all");
+  setToolButton(pa, queue.paused ? "play" : "pause", queue.paused ? t("Resume queue") : t("Pause queue"));
+  pa.disabled = !pending.length && !queue.paused;
   $("#btn-clear").disabled = !queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
+}
+
+/// "1 with errors" / "2 with errors".
+function withErrors(n) {
+  return n === 1 ? t("1 job with errors") : t("{n} jobs with errors", { n });
+}
+
+/// What the queue says once nothing is left to do. Failed jobs are named first,
+/// so a file that wasn't copied never hides behind "finished".
+function finishedSummary() {
+  const count = (s) => queue.jobs.filter((j) => j.status === s).length;
+  const done = count("done");
+  const failed = count("failed");
+  const cancelled = count("cancelled");
+  if (!failed && !cancelled) return t("All jobs have finished");
+  const parts = [];
+  if (failed) parts.push(withErrors(failed));
+  if (done) parts.push(done === 1 ? t("1 completed") : t("{n} completed", { n: done }));
+  if (cancelled) parts.push(cancelled === 1 ? t("1 cancelled") : t("{n} cancelled", { n: cancelled }));
+  return `${t("Finished:")} ${parts.join(" · ")}`;
 }
 
 function pct(done, total) {
@@ -145,10 +170,13 @@ function renderQueuePanel(busy) {
   const p = busy ? (q.overall || 0) * 100 : 100;
   $("#overall-fill").style.width = `${p.toFixed(1)}%`;
   drawGraph($("#overall-fill").parentElement, "queue", q.bytesDone, q.totalBytes, !!q.paused);
-  $("#q-pct").textContent = busy ? fmtPct(p) : t("Complete");
+  const failed = q.jobs.some((j) => j.status === "failed");
+  $("#q-pct").textContent = busy ? fmtPct(p) : failed ? t("With errors") : t("Complete");
+  $("#q-pct").classList.toggle("has-errors", !busy && failed);
   $("#q-bytes").textContent = busy && q.totalBytes ? t(q.etaPartial ? "{done} of {total} so far" : "{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }) : "";
   $("#q-speed").textContent = busy && q.bytesPerSec > 0 ? `${fmtBytes(q.bytesPerSec)}/s` : "";
   $("#q-elapsed").textContent = q.elapsedSecs != null ? t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }) : "";
+  if (!busy && q.bytesDone > 0) $("#q-bytes").textContent = t("{size} transferred", { size: fmtBytes(q.bytesDone) });
   $("#q-eta").textContent = busy && q.etaSecs != null ? t(q.etaPartial ? "at least {time} left" : "{time} left", { time: fmtTime(q.etaSecs) }) : "";
 }
 
@@ -270,6 +298,11 @@ const ICONS = {
   pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
   play: '<path d="M5 3.2v9.6L12.5 8z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="4" y="4" width="8" height="8" rx="1.2"/>',
+  edit: '<path d="M10.5 2.5l3 3-7.5 7.5H3v-3z"/>',
+  eye: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>',
+  eyeOff: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><path d="M2.5 13.5l11-11"/>',
+  clear: '<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.5h6.6l.7-8.5"/>',
+  compact: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 9.5h6"/>',
   remove: '<path d="M4 4l8 8M12 4l-8 8"/>',
   up: '<path d="M4 10l4-4 4 4"/>',
   down: '<path d="M4 6l4 4 4-4"/>',
@@ -293,7 +326,26 @@ function setIcon(btn, name, title) {
   }
 }
 
-document.querySelectorAll(".ib[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
+document.querySelectorAll(".ib[data-icon], .icon[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
+
+/// Toolbar button: icon plus a label that hides when the window is narrow,
+/// where the title and aria-label still name it.
+function setToolButton(btn, name, label) {
+  if (btn.dataset.icon !== name || !btn.querySelector("svg")) {
+    btn.dataset.icon = name;
+    btn.querySelector("svg")?.remove();
+    btn.insertAdjacentHTML("afterbegin", icon(name));
+  }
+  if (label != null) {
+    const l = btn.querySelector(".lbl");
+    if (l) l.textContent = label;
+    btn.setAttribute("aria-label", label);
+  }
+}
+document.querySelectorAll(".tb[data-icon]").forEach((b) => {
+  b.insertAdjacentHTML("afterbegin", icon(b.dataset.icon));
+  b.setAttribute("aria-label", b.querySelector(".lbl")?.textContent.trim() || b.title);
+});
 
 // ------------------------------------------------------------ compact view
 
@@ -313,9 +365,11 @@ function renderMini() {
   const current = q.jobs.find((j) => j.status === "running") || q.jobs.find((j) => j.status === "paused");
   const running = q.jobs.filter((j) => j.status === "running").length;
 
+  const failedJobs = q.jobs.filter((j) => j.status === "failed");
   $("#mini-sum").textContent = pending.length
     ? `${pending.length === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending.length })}${running > 1 ? ` · ${t("{n} in parallel", { n: running })}` : ""}${q.bytesPerSec > 0 ? ` · ${fmtBytes(q.bytesPerSec)}/s` : ""}`
-    : q.jobs.length ? t("All jobs have finished") : t("Queue empty");
+    : q.jobs.length ? finishedSummary() : t("Queue empty");
+  $("#mini-sum").classList.toggle("has-errors", failedJobs.length > 0 && !pending.length);
   setIcon($("#mini-pause-all"), q.paused ? "play" : "pause", q.paused ? t("Resume queue") : t("Pause queue"));
 
   // Whole queue.
@@ -323,7 +377,8 @@ function renderMini() {
   const total = busy ? (q.overall || 0) * 100 : q.elapsedSecs != null ? 100 : 0;
   $("#mini-total").classList.toggle("paused", !!q.paused);
   $("#mini-total-fill").style.width = `${total.toFixed(1)}%`;
-  $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? t("Complete") : "";
+  $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? (failedJobs.length ? t("With errors") : t("Complete")) : "";
+  $("#mini-total-pct").classList.toggle("has-errors", !busy && failedJobs.length > 0);
   const tm = [];
   if (busy && q.totalBytes) tm.push(t("{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }));
   if (q.elapsedSecs != null) tm.push(t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }));
@@ -352,22 +407,33 @@ function renderMini() {
     const pb = $("#mini-job-pause");
     setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? t("Resume") : t("Pause"));
     pb.onclick = () => invoke("job_action", { id: j.id, action: j.status === "paused" ? "resume" : "pause" }).then(refresh);
-    $("#mini-job-cancel").onclick = () => invoke("job_action", { id: j.id, action: "cancel" }).then(refresh);
+    $("#mini-job-cancel").onclick = () => confirmCancel(j, "cancel");
   }
 
   // The rest of the queue, collapsed by default.
+  // Failed jobs stay listed (in red, with Retry) until they are cleared.
   const rest = pending.filter((j) => j !== current);
-  const doneCount = q.jobs.length - pending.length;
-  $("#mini-queue").hidden = rest.length === 0 && doneCount === 0;
-  $("#mini-queue-sum").textContent = (rest.length === 1 ? t("Queue: 1 job left") : t("Queue: {n} jobs left", { n: rest.length })) + (doneCount ? ` · ${t("{n} finished", { n: doneCount })}` : "");
-  const key = JSON.stringify(rest.map((j) => [j.id, j.status, j.question ? 1 : 0]));
+  const doneCount = q.jobs.length - pending.length - failedJobs.length;
+  $("#mini-queue").hidden = rest.length === 0 && doneCount === 0 && failedJobs.length === 0;
+  const qs = [];
+  if (rest.length) qs.push(rest.length === 1 ? t("Queue: 1 job left") : t("Queue: {n} jobs left", { n: rest.length }));
+  if (failedJobs.length) qs.push(withErrors(failedJobs.length));
+  if (doneCount) qs.push(t("{n} finished", { n: doneCount }));
+  $("#mini-queue-sum").textContent = qs.join(" · ");
+  $("#mini-queue-sum").classList.toggle("has-errors", failedJobs.length > 0);
+  // Open the list the first time a job fails, so the error is in sight.
+  if (failedJobs.length > (renderMini.failedSeen || 0)) $("#mini-queue").open = true;
+  renderMini.failedSeen = failedJobs.length;
+  const shown = [...rest, ...failedJobs];
+  const key = JSON.stringify(shown.map((j) => [j.id, j.status, j.question ? 1 : 0]));
   const list = $("#mini-list");
   if (list.dataset.key !== key) {
     list.dataset.key = key;
-    list.replaceChildren(...rest.map((j, i) => {
+    list.replaceChildren(...shown.map((j, i) => {
       const li = document.createElement("li");
+      if (j.status === "failed") li.className = "failed";
       const k = document.createElement("span");
-      k.className = "k";
+      k.className = j.kind === "move" ? "k move" : "k";
       k.textContent = j.kind === "move" ? t("Move") : t("Copy");
       const tx = document.createElement("span");
       tx.className = "t";
@@ -377,6 +443,13 @@ function renderMini() {
       st.className = "st";
       st.textContent = j.question ? t("Question") : STATUS_LABEL[j.status];
       const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
+      if (j.status === "failed") {
+        const n = j.failureCount;
+        st.textContent = n === 1 ? t("1 item not transferred") : t("{n} items not transferred", { n });
+        li.title = j.failures.map((f) => `${f.path}: ${f.error}`).join("\n");
+        li.append(k, tx, st, miniButton("retry", t("Queue again"), act("retry")), miniButton("remove", t("Remove from the list"), act("remove")));
+        return li;
+      }
       const up = miniButton("up", t("Move up"), () => moveBy(j.id, -1));
       up.disabled = i === 0;
       const down = miniButton("down", t("Move down"), () => moveBy(j.id, 1));
@@ -384,7 +457,7 @@ function renderMini() {
       const hold = j.status === "queued" || j.status === "running"
         ? miniButton("pause", j.status === "queued" ? t("Hold (don't start)") : t("Pause"), act("pause"))
         : miniButton("play", t("Resume"), act("resume"));
-      const rm = miniButton("remove", t("Cancel and remove from the list"), act("remove"), "danger");
+      const rm = miniButton("remove", t("Cancel and remove from the list"), () => confirmCancel(j, "remove"), "danger");
       li.append(k, tx, st, up, down, hold, rm);
       return li;
     }));
@@ -408,6 +481,7 @@ async function fitWindow() {
   const banner = $("#update-banner");
   if (!banner.hidden) h += Math.ceil(banner.offsetHeight) + 8;
   if ($("#dlg-ask").open) h = Math.max(h, 440); // room for the conflict question
+  if ($("#dlg-cancel").open) h = Math.max(h, 300);
   if (Math.abs(h - fittedHeight) < 2) return;
   fittedHeight = h;
   await invoke("set_compact_window", { height: h }).catch(() => {});
@@ -416,12 +490,15 @@ async function fitWindow() {
 function createRow(id) {
   const el = $("#tpl-job").content.firstElementChild.cloneNode(true);
   el.dataset.id = id;
+  el.querySelectorAll("[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
   const act = (a) => () => invoke("job_action", { id, action: a }).then(refresh);
   el.querySelector(".b-pause").onclick = act("pause");
   el.querySelector(".b-resume").onclick = act("resume");
-  el.querySelector(".b-cancel").onclick = act("cancel");
-  el.querySelector(".b-remove").onclick = act("remove");
+  const job = () => queue.jobs.find((j) => j.id === id);
+  el.querySelector(".b-cancel").onclick = () => confirmCancel(job(), "cancel");
+  el.querySelector(".b-remove").onclick = () => confirmCancel(job(), "remove");
   el.querySelector(".b-retry").onclick = act("retry");
+  el.querySelector(".b-open").onclick = () => invoke("open_folder", { path: el.querySelector(".dest").textContent });
   el.querySelector(".b-up").onclick = () => moveBy(id, -1);
   el.querySelector(".b-down").onclick = () => moveBy(id, +1);
   el.querySelector(".dest").onclick = (e) => {
@@ -480,6 +557,7 @@ function updateRow(el, job, index) {
   const finished = ["done", "failed", "cancelled"].includes(s);
   el.className = `job ${s}${finished ? " finished" : ""}${s === "running" && job.phase === "scanning" ? " scanning" : ""}`;
   el.querySelector(".kind").textContent = job.kind === "move" ? t("Move") : t("Copy");
+  el.querySelector(".kind").classList.toggle("move", job.kind === "move");
   const title = el.querySelector(".title");
   title.textContent = jobTitle(job);
   title.title = job.sources.join("\n");
@@ -506,7 +584,15 @@ function updateRow(el, job, index) {
   el.querySelector(".files").textContent = started ? t("{done} of {total} files", { done: job.filesDone, total: job.totalFiles }) + (job.filesSkipped ? ` (${t("{n} skipped", { n: job.filesSkipped })})` : "") : "";
   el.querySelector(".bytes").textContent = job.totalBytes ? t("{done} of {total}", { done: fmtBytes(job.bytesDone), total: fmtBytes(job.totalBytes) }) : "";
   el.querySelector(".speed").textContent = s === "running" && job.bytesPerSec > 0 ? `${fmtBytes(job.bytesPerSec)}/s` : "";
-  el.querySelector(".eta").textContent = s === "running" && job.etaSecs != null ? t("{time} left", { time: fmtTime(job.etaSecs) }) : "";
+  // What the user watches for: time left, on the title line.
+  el.querySelector(".lead").textContent = s === "running" && job.phase === "copying" && job.etaSecs != null ? t("{time} left", { time: fmtTime(job.etaSecs) }) : "";
+  // A finished job sums up what it did instead of "x of y".
+  if (finished && s !== "cancelled" && job.filesDone) {
+    el.querySelector(".files").textContent = (job.filesDone === 1 ? t("1 file") : t("{n} files", { n: job.filesDone.toLocaleString(LOCALE) })) + (job.filesSkipped ? ` (${t("{n} skipped", { n: job.filesSkipped })})` : "");
+    el.querySelector(".bytes").textContent = fmtBytes(job.bytesDone);
+  }
+  // Some files missing is not the whole job failing: the bar keeps the done color.
+  el.classList.toggle("partial", s === "failed" && job.filesDone > 0);
   el.querySelector(".elapsed").textContent = job.elapsedSecs != null ? t(finished ? "took {time}" : "elapsed {time}", { time: fmtTime(job.elapsedSecs) }) : "";
   el.querySelector(".current").textContent = job.status === "running" || job.status === "paused" ? job.current : "";
 
@@ -539,12 +625,13 @@ function updateRow(el, job, index) {
   el.querySelector(".b-pause").title = s === "queued" ? t("Don't start until resumed") : t("Pause");
   show(".b-resume", s === "paused" || s === "held");
   show(".b-retry", s === "failed" || s === "cancelled");
+  show(".b-open", s === "done" || (s === "failed" && job.filesDone > 0));
   show(".b-cancel", !finished);
   show(".b-up", !finished);
   show(".b-down", !finished);
   el.querySelector(".b-up").disabled = index === 0;
   el.querySelector(".b-down").disabled = index === queue.jobs.length - 1;
-  el.querySelector(".b-remove").title = finished ? t("Remove from the list") : t("Cancel and remove from the list");
+  setIcon(el.querySelector(".b-remove"), "remove", finished ? t("Remove from the list") : t("Cancel and remove from the list"));
 }
 
 async function refresh() {
@@ -583,16 +670,67 @@ function showQuestion() {
   dlg.querySelector(".ask-name").textContent = baseName(q.dest);
   dlg.querySelector(".ask-dir").textContent = dirName(q.dest);
   const newer = q.srcModified != null && q.destModified != null ? (q.srcModified > q.destModified ? ` (${t("newer")})` : q.srcModified < q.destModified ? ` (${t("older")})` : "") : "";
-  dlg.querySelector(".ask-src-size").textContent = fmtBytes(q.srcSize);
-  dlg.querySelector(".ask-dest-size").textContent = fmtBytes(q.destSize);
+  // Rounded sizes that look the same are shown to the byte.
+  const roundedSame = fmtBytes(q.srcSize) === fmtBytes(q.destSize);
+  const exact = (n) => t("{n} bytes", { n: n.toLocaleString(LOCALE) });
+  dlg.querySelector(".ask-src-size").textContent = roundedSame && q.srcSize !== q.destSize ? exact(q.srcSize) : fmtBytes(q.srcSize);
+  dlg.querySelector(".ask-dest-size").textContent = roundedSame && q.srcSize !== q.destSize ? exact(q.destSize) : fmtBytes(q.destSize);
+  const same = dlg.querySelector(".ask-same");
+  same.hidden = !(q.srcSize === q.destSize && q.srcModified != null && q.srcModified === q.destModified);
+  same.textContent = t("Same size and same date: probably the same file.");
+  dlg.querySelector(".ask-move").hidden = job.kind !== "move";
   dlg.querySelector(".ask-src-date").textContent = fmtDate(q.srcModified) + newer;
   dlg.querySelector(".ask-dest-date").textContent = fmtDate(q.destModified);
   if (!dlg.open) {
     $("#ask-all").checked = false;
     dlg.showModal();
+    // Start on the choice that loses nothing, so Enter never cancels or overwrites.
+    $("#ask-default").focus();
     fitWindow();
   }
 }
+
+// Enter on the checkbox would submit with the first button: keep it a checkbox.
+$("#form-ask").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.tagName !== "BUTTON") e.preventDefault();
+});
+$("#ask-cancel-job").onclick = () => {
+  const job = queue.jobs.find((j) => j.id === askingId);
+  if (job) confirmCancel(job, "cancel");
+};
+
+// ------------------------------------------------------------ cancel confirmation
+
+let cancelling = null;
+
+/// Asks before stopping a job that has already started; queued jobs have
+/// nothing to lose (and Retry brings a cancelled one back), so they go at once.
+function confirmCancel(job, action) {
+  if (!job) return;
+  const run = () => invoke("job_action", { id: job.id, action }).then(refresh);
+  if (!["running", "paused"].includes(job.status)) return run();
+  cancelling = { id: job.id, action };
+  const dlg = $("#dlg-cancel");
+  const remove = action === "remove";
+  $("#cancel-title").textContent = remove ? t("Cancel and remove this job?") : t("Cancel this job?");
+  dlg.querySelector(".cancel-job").textContent = `${job.kind === "move" ? t("Move") : t("Copy")}: ${jobTitle(job)} → ${job.dest}`;
+  let body;
+  if (job.phase === "cleaning") body = t("The copy is complete and the originals are being deleted from the source. Cancelling now doesn't bring them back.");
+  else if (job.kind === "move") body = t("Nothing is deleted from the source: the originals are only deleted when the whole job has finished. Files already copied stay in {dest}.", { dest: job.dest });
+  else body = t("Files already copied stay in {dest}. The rest isn't copied.", { dest: job.dest });
+  $("#cancel-body").textContent = body;
+  $("#cancel-confirm").textContent = remove ? t("Cancel and remove") : t("Cancel the job");
+  dlg.showModal();
+  $("#cancel-keep").focus();
+  fitWindow();
+}
+
+$("#dlg-cancel").addEventListener("close", () => {
+  const c = cancelling;
+  cancelling = null;
+  fitWindow();
+  if (c && $("#dlg-cancel").returnValue === "confirm") invoke("job_action", { id: c.id, action: c.action }).then(refresh);
+});
 
 // Esc must not leave the job waiting with no way back to the question.
 $("#dlg-ask").addEventListener("cancel", (e) => e.preventDefault());
@@ -604,8 +742,7 @@ $("#dlg-ask").addEventListener("close", async () => {
   fitWindow();
   if (id == null || choice === "gone" || !choice) return;
   try {
-    if (choice === "cancel-job") await invoke("job_action", { id, action: "cancel" });
-    else await invoke("answer_conflict", { id, choice, applyToAll: $("#ask-all").checked });
+    await invoke("answer_conflict", { id, choice, applyToAll: $("#ask-all").checked });
   } catch (err) {
     toast(String(err));
   }
@@ -643,8 +780,8 @@ function renderSources() {
     span.title = p;
     const del = document.createElement("button");
     del.type = "button";
-    del.textContent = "✕";
-    del.title = t("Remove");
+    del.className = "ib";
+    setIcon(del, "remove", t("Remove"));
     del.onclick = () => { newSources.splice(i, 1); renderSources(); };
     li.append(span, del);
     return li;
@@ -662,9 +799,8 @@ function renderExtraDests() {
     span.textContent = d;
     const x = document.createElement("button");
     x.type = "button";
-    x.className = "icon";
-    x.textContent = "✕";
-    x.title = t("Remove this destination");
+    x.className = "ib";
+    setIcon(x, "remove", t("Remove this destination"));
     x.onclick = () => { extraDests.splice(i, 1); renderExtraDests(); };
     li.append(span, x);
     return li;
@@ -684,6 +820,7 @@ async function openNewJob(sources = []) {
   fillConflictSelect($("#new-conflict"), settings.defaultConflict);
   $("#new-error").hidden = true;
   $("#new-position").value = "end";
+  syncMoveNote();
   renderSources();
   const dlg = $("#dlg-new");
   if (!dlg.open) dlg.showModal();
@@ -693,6 +830,11 @@ function addSources(paths) {
   for (const p of paths) if (!newSources.includes(p)) newSources.push(p);
   renderSources();
 }
+
+function syncMoveNote() {
+  $("#new-move-note").hidden = document.querySelector('input[name="kind"]:checked').value !== "move";
+}
+document.querySelectorAll('input[name="kind"]').forEach((r) => r.addEventListener("change", syncMoveNote));
 
 $("#btn-new").onclick = () => openNewJob();
 $("#new-add-files").onclick = async () => addSources(await invoke("pick_files"));
@@ -955,7 +1097,7 @@ const PRESET_ICONS = {
   top: '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="#2fa37f" d="M2 14h2.6L8 10.6l3.4 3.4H14L8 8zm0-6h2.6L8 4.6 11.4 8H14L8 2z"/></svg>',
 };
 const POSITIONS = [
-  ["now", t("No queue"), t("Starts right away, even if another job is running")],
+  ["now", t("Start now"), t("Starts right away, even if another job is running")],
   ["end", t("End of queue"), t("Waits after the jobs already waiting")],
   ["top", t("Top of queue"), t("First of the waiting jobs: starts as soon as a slot is free")],
 ];
@@ -1001,11 +1143,11 @@ function renderPresetList() {
         ${presetMissing[i] ? `<div class="pr-warn">${escHtml(t("This folder does not exist: the job would fail."))}</div>` : ""}
       </div>
       <div class="pr-acts">
-        <button type="button" data-a="up" data-i="${i}" ${i ? "" : "disabled"} title="${escHtml(t("Move up"))}" aria-label="${escHtml(t("Move up"))}">▲</button>
-        <button type="button" data-a="down" data-i="${i}" ${i < list.length - 1 ? "" : "disabled"} title="${escHtml(t("Move down"))}" aria-label="${escHtml(t("Move down"))}">▼</button>
-        <button type="button" data-a="vis" data-i="${i}" title="${escHtml(p.visible === false ? t("Hidden in the menu") : t("Shown in the menu"))}" aria-label="${escHtml(t("Show in the menu"))}">${p.visible === false ? "◌" : "👁"}</button>
-        <button type="button" data-a="edit" data-i="${i}" title="${escHtml(t("Edit"))}" aria-label="${escHtml(t("Edit"))}">✎</button>
-        <button type="button" data-a="del" data-i="${i}" title="${escHtml(t("Delete"))}" aria-label="${escHtml(t("Delete"))}">🗑</button>
+        <button type="button" data-a="up" data-i="${i}" ${i ? "" : "disabled"} title="${escHtml(t("Move up"))}" aria-label="${escHtml(t("Move up"))}">${icon("up")}</button>
+        <button type="button" data-a="down" data-i="${i}" ${i < list.length - 1 ? "" : "disabled"} title="${escHtml(t("Move down"))}" aria-label="${escHtml(t("Move down"))}">${icon("down")}</button>
+        <button type="button" data-a="vis" data-i="${i}" title="${escHtml(p.visible === false ? t("Hidden in the menu") : t("Shown in the menu"))}" aria-label="${escHtml(t("Show in the menu"))}" aria-pressed="${p.visible !== false}">${icon(p.visible === false ? "eyeOff" : "eye")}</button>
+        <button type="button" data-a="edit" data-i="${i}" title="${escHtml(t("Edit"))}" aria-label="${escHtml(t("Edit"))}">${icon("edit")}</button>
+        <button type="button" data-a="del" data-i="${i}" title="${escHtml(t("Delete"))}" aria-label="${escHtml(t("Delete"))}">${icon("clear")}</button>
       </div>
     </div>`).join("");
 }
