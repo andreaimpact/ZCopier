@@ -117,7 +117,6 @@ const TRANSLATIONS = {
       "2. Destination": "2. Destinazione",
       "3. Position in the queue": "3. Posizione nella coda",
       "Pick a folder": "Scegli una cartella",
-      "As in Settings": "Come nelle Impostazioni",
       "Name in the menu": "Nome nel menu",
       "Suggested automatically, change it if you like.": "Proposto in automatico, modificalo se vuoi.",
       "Custom name.": "Nome personalizzato.",

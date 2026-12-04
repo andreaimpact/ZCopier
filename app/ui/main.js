@@ -1034,11 +1034,6 @@ function renderPresetForm() {
         <span>${escHtml(label)}<small>${escHtml(hint)}</small></span>
       </label>`).join("")}
     </div>
-    <label class="field-label" for="preset-conflict">${escHtml(t("If a file already exists"))}</label>
-    <select id="preset-conflict">
-      <option value="">${escHtml(t("As in Settings"))}</option>
-      ${CONFLICTS.map(([v, l]) => `<option value="${v}" ${d.conflict === v ? "selected" : ""}>${escHtml(l)}</option>`).join("")}
-    </select>
     <label class="field-label" for="preset-name">${escHtml(t("Name in the menu"))}</label>
     <input type="text" id="preset-name" style="width:100%" value="${escHtml(d.name)}">
     <div class="pr-note">${escHtml(d.autoName ? t("Suggested automatically, change it if you like.") : t("Custom name."))}</div>
@@ -1058,8 +1053,8 @@ function editPreset(i) {
   const p = i >= 0 ? presets()[i] : null;
   presetEditing = i;
   presetDraft = p
-    ? { kind: p.kind, dest: p.dest, position: p.position, conflict: p.conflict || "", name: p.name, visible: p.visible !== false, autoName: p.name === presetAutoName(p), error: "" }
-    : { kind: "copy", dest: "", position: "end", conflict: "", name: "", visible: true, autoName: true, error: "" };
+    ? { kind: p.kind, dest: p.dest, position: p.position, name: p.name, visible: p.visible !== false, autoName: p.name === presetAutoName(p), error: "" }
+    : { kind: "copy", dest: "", position: "end", name: "", visible: true, autoName: true, error: "" };
   if (presetDraft.autoName) presetDraft.name = presetAutoName(presetDraft);
   renderPresets();
   $("#preset-form").scrollIntoView({ block: "nearest" });
@@ -1120,7 +1115,7 @@ $("#preset-form").addEventListener("click", async (e) => {
         renderPresetForm();
         return;
       }
-      const p = { name: d.name.trim() || presetAutoName(d), kind: d.kind, dest: d.dest.trim(), position: d.position, conflict: d.conflict || null, visible: d.visible };
+      const p = { name: d.name.trim() || presetAutoName(d), kind: d.kind, dest: d.dest.trim(), position: d.position, visible: d.visible };
       if (presetEditing >= 0) presets()[presetEditing] = p; else presets().push(p);
       presetDraft = null;
       presetEditing = -1;
@@ -1152,7 +1147,6 @@ $("#preset-form").addEventListener("change", (e) => {
   const d = presetDraft;
   if (!d) return;
   if (e.target.name === "preset-pos") { d.position = e.target.value; renderPresetForm(); }
-  if (e.target.id === "preset-conflict") d.conflict = e.target.value;
 });
 
 // Enter in a preset field must not close the Settings dialog.
@@ -1244,9 +1238,9 @@ function fakeQueueStatic() {
 function fakeInvokeRest(cmd) {
   if (cmd === "get_default_handler") return Promise.resolve(false);
   if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, onFinish: "notify", onFinishErrors: "open", presets: [
-    { name: "Copy to Backup", kind: "copy", dest: "E:\\Backup", position: "now", conflict: null, visible: true },
-    { name: "Move to 2026", kind: "move", dest: "D:\\Archive\\2026", position: "end", conflict: null, visible: true },
-    { name: "Move to NAS photos", kind: "move", dest: "\\\\NAS\\photos\\Trips", position: "top", conflict: "overwrite-if-newer", visible: true },
+    { name: "Copy to Backup", kind: "copy", dest: "E:\\Backup", position: "now", visible: true },
+    { name: "Move to 2026", kind: "move", dest: "D:\\Archive\\2026", position: "end", visible: true },
+    { name: "Move to NAS photos", kind: "move", dest: "\\\\NAS\\photos\\Trips", position: "top", visible: true },
   ] });
   if (cmd === "get_autostart") return Promise.resolve(false);
   if (cmd === "app_version") return Promise.resolve("0.1.0");

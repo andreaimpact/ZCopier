@@ -36,8 +36,8 @@ or the choice in ⚙ Settings → Language. The File Explorer entries follow the
 - **Notification area**: closing the window keeps Zcopier in the notification area (option),
   with Open / Pause queue / Exit and progress in the tooltip. Option to start with Windows.
 - **Presets** (⚙ Settings → Presets): save the jobs you run often, such as "Move to `D:\Archive`,
-  top of the queue". Each preset has an action (copy or move), a destination folder, a position
-  in the queue (no queue, end, top) and optionally its own rule for existing files. Presets appear
+  top of the queue". Each preset has an action (copy or move), a destination folder and a position
+  in the queue (no queue, end, top). Presets appear
   at the top of the **Zcopier** submenu in File Explorer, in the order of the settings.
 - **When the copy finishes** (⚙ Settings): open Zcopier, show a notification or do nothing;
   when some files could not be transferred it always opens Zcopier or shows a notification.

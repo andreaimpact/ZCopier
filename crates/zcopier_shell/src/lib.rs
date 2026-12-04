@@ -432,13 +432,12 @@ struct State {
 struct Preset {
     is_move: bool,
     pos: Pos,
-    conflict: Option<String>,
     dest: PathBuf,
     name: String,
 }
 
 fn parse_preset(line: &str) -> Option<Preset> {
-    let mut f = line.splitn(5, '\t');
+    let mut f = line.splitn(4, '\t');
     let is_move = match f.next()? {
         "copy" => false,
         "move" => true,
@@ -450,13 +449,12 @@ fn parse_preset(line: &str) -> Option<Preset> {
         "top" => Pos::Top,
         _ => return None,
     };
-    let conflict = Some(f.next()?.to_string()).filter(|c| !c.is_empty());
     let dest = f.next()?;
     let name = f.next()?.to_string();
     if dest.is_empty() {
         return None;
     }
-    Some(Preset { is_move, pos, conflict, dest: PathBuf::from(dest), name })
+    Some(Preset { is_move, pos, dest: PathBuf::from(dest), name })
 }
 
 /// At most this many presets in the menu (the app writes no more anyway).
@@ -920,21 +918,20 @@ impl IContextMenu_Impl for Extension_Impl {
                     sources: st.files.clone(),
                     clear_clipboard: false,
                     pos: p.pos,
-                    conflict: p.conflict.clone(),
                 }
             }
-            Op::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, pos, conflict: None },
-            Op::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, pos, conflict: None },
-            Op::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, pos, conflict: None },
+            Op::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
+            Op::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
+            Op::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, pos },
             Op::MoveHere => {
                 // A plain-drag "move" that came from a cut-and-paste empties the clipboard like Explorer.
                 let from_paste = st.preferred_effect.is_some();
-                Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: from_paste, pos, conflict: None }
+                Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: from_paste, pos }
             }
             Op::PasteInto | Op::PasteHere => {
                 let dest = if cmd.op == Op::PasteInto { st.files.first().cloned() } else { st.folder.clone() };
                 let Some((sources, is_move)) = read_clipboard() else { return Err(E_FAIL.into()) };
-                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, pos, conflict: None }
+                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, pos }
             }
         };
         launch(&job).map_err(|_| Error::from(E_FAIL))
@@ -966,8 +963,6 @@ struct Job {
     sources: Vec<PathBuf>,
     clear_clipboard: bool,
     pos: Pos,
-    /// A preset's own rule for existing files; `None` uses the app's default.
-    conflict: Option<String>,
 }
 
 /// Same format as `zcopier_core::jobfile` (kept dependency-free here on purpose).
@@ -977,9 +972,6 @@ fn job_text(job: &Job) -> String {
     match &job.dest {
         Some(d) => s.push_str(&format!("dest={}\n", d.display())),
         None => s.push_str("ask-dest=1\n"),
-    }
-    if let Some(c) = &job.conflict {
-        s.push_str(&format!("conflict={c}\n"));
     }
     if job.clear_clipboard {
         s.push_str("clear-clipboard=1\n");

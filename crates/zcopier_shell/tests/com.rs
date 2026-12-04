@@ -252,7 +252,7 @@ fn presets_in_the_submenu() {
     let m = load();
     let (base, _dir, file) = temp_tree("presets");
     let key = r"HKCU\Software\Zcopier";
-    let value = "copy\tnow\t\tC:\\Backup\tCopy to Backup & more|move\ttop\tskip\tD:\\Archive\tMove to Archive|bad line";
+    let value = "copy\tnow\tC:\\Backup\tCopy to Backup & more|move\ttop\tD:\\Archive\tMove to Archive|bad line";
     reg(&["add", key, "/v", "Presets", "/t", "REG_MULTI_SZ", "/s", "|", "/d", value, "/f"]);
     let ext = extension(m, CLSID_CONTEXT_MENU);
     let (count, verbs) = unsafe {
