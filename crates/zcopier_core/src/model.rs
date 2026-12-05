@@ -291,6 +291,72 @@ pub struct LiveProgress {
     /// Bytes written of the file shown in `current`, and its size.
     pub current_bytes: AtomicU64,
     pub current_size: AtomicU64,
+    /// The files of the job in the order the engine takes them, once scanned.
+    plan: Mutex<Option<Arc<FilePlan>>>,
+}
+
+/// A file a running job has not started yet, as shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingFileView {
+    pub path: String,
+    pub size: u64,
+}
+
+/// The files a job will transfer, in the order the engine takes them, and
+/// which ones it has started. Lets the queue show the files still waiting.
+#[derive(Debug, Default)]
+pub struct FilePlan {
+    files: Vec<(PathBuf, u64)>,
+    started: Vec<AtomicBool>,
+    /// No file before this index is still waiting.
+    first: AtomicUsize,
+    waiting: AtomicUsize,
+}
+
+impl FilePlan {
+    pub fn new(files: Vec<(PathBuf, u64)>) -> Self {
+        let n = files.len();
+        FilePlan {
+            started: (0..n).map(|_| AtomicBool::new(false)).collect(),
+            files,
+            first: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(n),
+        }
+    }
+
+    /// Marks file `i` (its index in the plan) as taken by the engine.
+    pub fn start(&self, i: usize) {
+        let Some(flag) = self.started.get(i) else { return };
+        if flag.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.waiting.fetch_sub(1, Ordering::Relaxed);
+        let mut f = self.first.load(Ordering::Relaxed);
+        while f < self.started.len() && self.started[f].load(Ordering::Relaxed) {
+            match self.first.compare_exchange(f, f + 1, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => f += 1,
+                Err(now) => f = now,
+            }
+        }
+    }
+
+    /// How many files have not started yet.
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Relaxed)
+    }
+
+    /// The next `limit` files that have not started, in order.
+    pub fn next(&self, limit: usize) -> Vec<PendingFileView> {
+        let from = self.first.load(Ordering::Relaxed);
+        self.files[from.min(self.files.len())..]
+            .iter()
+            .zip(&self.started[from.min(self.started.len())..])
+            .filter(|(_, s)| !s.load(Ordering::Relaxed))
+            .take(limit)
+            .map(|((p, size), _)| PendingFileView { path: display_path(p), size: *size })
+            .collect()
+    }
 }
 
 impl LiveProgress {
@@ -323,6 +389,24 @@ impl LiveProgress {
         self.current.lock().map(|c| c.clone()).unwrap_or_default()
     }
 
+    /// Sets the list of files the job is about to transfer (after the scan).
+    pub fn set_plan(&self, plan: Option<FilePlan>) {
+        if let Ok(mut p) = self.plan.lock() {
+            *p = plan.map(Arc::new);
+        }
+    }
+
+    /// The engine took file `i` of the plan.
+    pub fn start_file(&self, i: usize) {
+        if let Some(p) = self.plan() {
+            p.start(i);
+        }
+    }
+
+    pub fn plan(&self) -> Option<Arc<FilePlan>> {
+        self.plan.lock().ok().and_then(|p| p.clone())
+    }
+
     pub fn reset(&self) {
         self.set_phase(Phase::Waiting);
         self.total_files.store(0, Ordering::SeqCst);
@@ -331,6 +415,7 @@ impl LiveProgress {
         self.bytes_done.store(0, Ordering::SeqCst);
         self.files_skipped.store(0, Ordering::SeqCst);
         self.set_current_file("", 0);
+        self.set_plan(None);
     }
 }
 
@@ -376,6 +461,10 @@ pub struct JobView {
     pub failure_count: usize,
     /// A file conflict waiting for the user's answer.
     pub question: Option<ConflictQuestion>,
+    /// The next files the job has not started yet (at most a few dozen).
+    pub pending_files: Vec<PendingFileView>,
+    /// How many files the job has not started yet (all of them, not just `pending_files`).
+    pub files_waiting: usize,
 }
 
 /// Snapshot of the whole queue, sent to the UI.
@@ -422,6 +511,32 @@ mod tests {
         assert_eq!(display_path(std::path::Path::new(r"\\?\C:\a\b")), r"C:\a\b");
         assert_eq!(display_path(std::path::Path::new(r"\\?\UNC\srv\share\x")), r"\\srv\share\x");
         assert_eq!(display_path(std::path::Path::new(r"D:\x")), r"D:\x");
+    }
+
+    #[test]
+    fn file_plan_lists_the_files_not_started() {
+        let plan = FilePlan::new((0..5).map(|i| (PathBuf::from(format!("f{i}")), i as u64)).collect());
+        assert_eq!(plan.waiting(), 5);
+        plan.start(0);
+        plan.start(2);
+        plan.start(2); // twice: counted once
+        plan.start(99); // out of range: ignored
+        assert_eq!(plan.waiting(), 3);
+        let next: Vec<String> = plan.next(10).into_iter().map(|f| f.path).collect();
+        assert_eq!(next, ["f1", "f3", "f4"]);
+        assert_eq!(plan.next(1)[0].size, 1);
+        plan.start(1);
+        plan.start(3);
+        plan.start(4);
+        assert_eq!(plan.waiting(), 0);
+        assert!(plan.next(10).is_empty());
+
+        let live = LiveProgress::new();
+        live.set_plan(Some(FilePlan::new(vec![(PathBuf::from("a"), 1)])));
+        live.start_file(0);
+        assert_eq!(live.plan().unwrap().waiting(), 0);
+        live.reset();
+        assert!(live.plan().is_none());
     }
 
     #[test]

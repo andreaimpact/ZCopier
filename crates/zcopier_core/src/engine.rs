@@ -156,8 +156,10 @@ fn clear_readonly(path: &Path) {
     }
 }
 
-/// Copies one file. Returns the destination actually written, or `None` if skipped.
-fn copy_one(item: &CopyItem, ctx: &Ctx) -> Option<PathBuf> {
+/// Copies one file (`idx` = its place in the job's file plan).
+/// Returns the destination actually written, or `None` if skipped.
+fn copy_one(item: &CopyItem, idx: usize, ctx: &Ctx) -> Option<PathBuf> {
+    ctx.progress.start_file(idx);
     if !ctx.control.wait_if_paused() {
         return None;
     }
@@ -213,7 +215,8 @@ fn copy_one(item: &CopyItem, ctx: &Ctx) -> Option<PathBuf> {
 }
 
 /// Renames one file on the same volume (instant move).
-fn rename_one(item: &CopyItem, ctx: &Ctx) {
+fn rename_one(item: &CopyItem, idx: usize, ctx: &Ctx) {
+    ctx.progress.start_file(idx);
     if !ctx.control.wait_if_paused() {
         return;
     }
@@ -416,6 +419,20 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
     let small: Vec<Vec<CopyItem>> = groups.into_values().collect();
     let large = work.large_files;
 
+    // The files in the order they are taken, so the queue can list the ones
+    // still waiting: large files first, then the small ones group by group.
+    // Item `k` of small group `g` is file `small_start[g] + k` of the plan.
+    let mut small_start = Vec::with_capacity(small.len());
+    let mut n = large.len();
+    for g in &small {
+        small_start.push(n);
+        n += g.len();
+    }
+    progress.set_plan(Some(FilePlan::new(
+        large.iter().chain(small.iter().flatten()).map(|i| (i.src_path.clone(), i.size)).collect(),
+    )));
+    let in_order = || large.iter().chain(small.iter().flatten()).enumerate();
+
     // Files that reached their destination and may be deleted at the source (moves).
     let copied: Mutex<Vec<(PathBuf, PathBuf, u64)>> = Mutex::new(Vec::new());
     let record = |item: &CopyItem, dest: PathBuf| {
@@ -425,19 +442,19 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
     };
 
     if rename_mode {
-        for item in large.iter().chain(small.iter().flatten()) {
+        for (idx, item) in in_order() {
             if control.is_cancelled() {
                 break;
             }
-            rename_one(item, &ctx);
+            rename_one(item, idx, &ctx);
         }
     } else if concurrency == 1 {
         // HDD: strictly sequential to avoid head thrashing.
-        for item in large.iter().chain(small.iter().flatten()) {
+        for (idx, item) in in_order() {
             if control.is_cancelled() {
                 break;
             }
-            if let Some(d) = copy_one(item, &ctx) {
+            if let Some(d) = copy_one(item, idx, &ctx) {
                 record(item, d);
             }
         }
@@ -452,7 +469,7 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
                     }
                     let i = large_idx.fetch_add(1, Ordering::SeqCst);
                     let Some(item) = large.get(i) else { break };
-                    if let Some(d) = copy_one(item, &ctx) {
+                    if let Some(d) = copy_one(item, i, &ctx) {
                         record(item, d);
                     }
                 });
@@ -464,11 +481,11 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
                     }
                     let i = small_idx.fetch_add(1, Ordering::SeqCst);
                     let Some(group) = small.get(i) else { break };
-                    for item in group {
+                    for (k, item) in group.iter().enumerate() {
                         if control.is_cancelled() {
                             break;
                         }
-                        if let Some(d) = copy_one(item, &ctx) {
+                        if let Some(d) = copy_one(item, small_start[i] + k, &ctx) {
                             record(item, d);
                         }
                     }
