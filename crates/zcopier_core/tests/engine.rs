@@ -37,7 +37,7 @@ fn write(p: &Path, content: &[u8]) {
 }
 
 fn spec(kind: JobKind, sources: Vec<PathBuf>, dest: &Path, conflict: ConflictPolicy) -> JobSpec {
-    JobSpec { kind, sources, dest: dest.to_path_buf(), conflict, clear_clipboard: false }
+    JobSpec { kind, sources, dest: dest.to_path_buf(), conflict, clear_clipboard: false, name: String::new() }
 }
 
 fn run(spec: &JobSpec) -> (JobOutcome, LiveProgress) {

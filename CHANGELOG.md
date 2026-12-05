@@ -10,6 +10,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 - Added: the queue lists the files still waiting in each running job (the next 100), and the items picked for jobs that haven't started; in the full view under "N files waiting", in the compact view by opening a job, each job in its own box.
 - Added: arrows next to each waiting file move it up or down; the engine now takes files in the queue's order, so a file moved up is copied sooner.
 - Added: Settings → Whole-queue bar: speed graph or a plain thick bar.
+- Added: rename a job from the queue (double-click its name or use the pencil, in the full and the compact view); the name is shown everywhere the job is, including the notifications; an empty name puts back the default one, and jobs started from a preset are named after it.
+- Added: Settings → When the copy starts: open Zcopier, show a notification (default) or do nothing. Jobs coming from File Explorer no longer bring the window up by themselves.
 - Fixed: in the compact view the queue list could not be opened when only one job was running; it now always shows, opens and closes with its header, and the window resizes after the list has been laid out.
 
 ## [0.5.0] - 2026-12-04

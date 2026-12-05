@@ -51,6 +51,8 @@ struct Settings {
     /// How the whole-queue bar looks: "graph" (speed graph, when `speed_graph`
     /// is on) or "bar" (a plain, thick bar).
     queue_bar: String,
+    /// What to do when a copy starts (a job runs while the queue was idle).
+    on_start: FinishAction,
     /// What to do when the queue has finished its work.
     on_finish: FinishAction,
     /// The same when some files could not be transferred ("nothing" counts as "notify").
@@ -61,7 +63,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, queue_bar: "graph".into(), on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open, presets: Vec::new() }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, queue_bar: "graph".into(), on_start: FinishAction::Notify, on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open, presets: Vec::new() }
     }
 }
 
@@ -142,9 +144,11 @@ fn add_spec(state: &AppState, spec: JobSpec, position: Position) {
 fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
     let state = app.state::<AppState>();
     let default_conflict = state.settings().default_conflict;
-    // Sitting in the tray: queue silently and stay there.
-    let quiet = !window_visible(app) && state.settings().close_to_tray;
-    let had_requests = !requests.is_empty();
+    // Jobs coming in don't bring the window up by themselves: when the copy
+    // starts, Settings → When the copy starts decides (see `on_copy_started`).
+    if requests.is_empty() {
+        bring_to_front(app);
+    }
     for req in requests {
         let position = req.position;
         match req.dest.clone() {
@@ -182,26 +186,29 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
             }
         }
     }
-    if !quiet || !had_requests {
-        bring_to_front(app);
-    }
 }
 
-fn handle_args(app: &tauri::AppHandle, args: &[String]) {
+/// Handles a command line. Returns true when it brought jobs.
+fn handle_args(app: &tauri::AppHandle, args: &[String]) -> bool {
     if args.iter().any(|a| a == "--presets") {
         app.state::<AppState>().open_presets.store(true, Ordering::SeqCst);
         bring_to_front(app);
         let _ = app.emit("open-presets", ());
-        return;
+        return false;
     }
     if args.iter().any(|a| a == "--minimized") && args.len() == 2 {
-        return; // started with Windows while already running: nothing to do
+        return false; // started with Windows while already running: nothing to do
     }
     match parse_args(args.iter().skip(1)) {
-        Ok(reqs) => handle_requests(app, reqs),
+        Ok(reqs) => {
+            let jobs = !reqs.is_empty();
+            handle_requests(app, reqs);
+            jobs
+        }
         Err(e) => {
             bring_to_front(app);
             let _ = app.emit("error", e);
+            false
         }
     }
 }
@@ -246,6 +253,7 @@ fn add_job(
         dest: PathBuf::new(),
         conflict: conflict.unwrap_or(state.settings().default_conflict),
         clear_clipboard: false,
+        name: String::new(),
     };
     Ok(state.queue.add_to_each(spec, &targets, position.unwrap_or_default()))
 }
@@ -287,6 +295,11 @@ fn move_job(state: tauri::State<AppState>, id: u64, index: usize) -> bool {
 #[tauri::command]
 fn move_file(state: tauri::State<AppState>, id: u64, file: usize, delta: isize) -> bool {
     state.queue.move_file(id, file, delta)
+}
+
+#[tauri::command]
+fn rename_job(state: tauri::State<AppState>, id: u64, name: String) -> bool {
+    state.queue.rename(id, &name)
 }
 
 #[tauri::command]
@@ -502,21 +515,11 @@ impl Summary {
         let progress = snap.overall?;
         let active: Vec<_> = snap.jobs.iter().filter(|j| j.status.is_active()).collect();
         let first = active.first()?;
-        let name = first
-            .sources
-            .first()
-            .map(|p| p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(p).to_string())
-            .unwrap_or_default();
         let verb = match first.kind {
             JobKind::Copy => tr("Copying", "Copia di"),
             JobKind::Move => tr("Moving", "Spostamento di"),
         };
-        let more = first.sources.len().saturating_sub(1);
-        let mut title = if more > 0 {
-            format!("{verb} {name} {} {more}", tr("and", "e altri"))
-        } else {
-            format!("{verb} {name}")
-        };
+        let mut title = format!("{verb} {}", first.title());
         if active.len() > 1 {
             title.push_str(&format!(" (+{} job)", active.len() - 1));
         }
@@ -546,15 +549,59 @@ fn window_in_foreground(app: &tauri::AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+/// Title and text of the notification shown when a copy starts.
+fn start_message(r: &finish::StartReport) -> (String, String) {
+    let title = if r.all_moves { tr("Move started", "Spostamento avviato") } else { tr("Copy started", "Copia avviata") };
+    let items = if r.items == 1 { tr("1 item", "1 elemento").to_string() } else { format!("{} {}", r.items, tr("items", "elementi")) };
+    let dest = match r.dests.as_slice() {
+        [one] => one.clone(),
+        many => format!("{} {}", many.len(), tr("destinations", "destinazioni")),
+    };
+    let text = match &r.name {
+        Some(name) => format!("{name}\n{items} → {dest}"),
+        None => format!("{} job · {items} → {dest}", r.jobs),
+    };
+    (title.to_string(), text)
+}
+
+/// Opens the window or shows a notification, as chosen in Settings → When
+/// the copy starts.
+fn on_copy_started(app: &tauri::AppHandle, report: &finish::StartReport) {
+    match app.state::<AppState>().settings().on_start {
+        FinishAction::Open => {
+            let h = app.clone();
+            let _ = app.run_on_main_thread(move || bring_to_front(&h));
+        }
+        FinishAction::Notify if !window_in_foreground(app) => {
+            let (title, text) = start_message(report);
+            show_notification(app, title, text, false);
+        }
+        _ => {}
+    }
+}
+
+/// A notification from the notification area icon.
+fn show_notification(app: &tauri::AppHandle, title: String, text: String, warning: bool) {
+    #[cfg(windows)]
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.with_inner_tray_icon(move |t| finish::notify(t.window_handle() as isize, &title, &text, warning));
+    }
+    #[cfg(not(windows))]
+    let _ = (app, title, text, warning);
+}
+
 /// Title and text of the notification shown when a copy finishes.
 fn finish_message(r: &finish::Report) -> (String, String) {
-    let done = format!(
+    let mut done = format!(
         "{} job · {} {} · {}",
         r.jobs,
         r.files,
         tr("files transferred", "file trasferiti"),
         human_bytes(r.bytes as f64)
     );
+    if let Some(name) = &r.name {
+        done = format!("{name}\n{done}");
+    }
     if r.failed_jobs > 0 {
         let failed = format!("{} {}", r.failed_files, tr("files could not be transferred", "file non trasferiti"));
         (tr("Copy finished with errors", "Copia terminata con errori").to_string(), format!("{failed}\n{done}"))
@@ -573,13 +620,7 @@ fn on_copy_finished(app: &tauri::AppHandle, report: &finish::Report) {
         }
         FinishAction::Notify if !window_in_foreground(app) => {
             let (title, text) = finish_message(report);
-            #[cfg(windows)]
-            if let Some(tray) = app.tray_by_id(TRAY_ID) {
-                let warning = report.failed_jobs > 0;
-                let _ = tray.with_inner_tray_icon(move |t| finish::notify(t.window_handle() as isize, &title, &text, warning));
-            }
-            #[cfg(not(windows))]
-            let _ = (title, text);
+            show_notification(app, title, text, report.failed_jobs > 0);
         }
         _ => {}
     }
@@ -599,7 +640,7 @@ fn publish_chart(app: &tauri::AppHandle, data: Option<chart::ChartData>) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            handle_args(app, &argv);
+            let _ = handle_args(app, &argv);
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -675,6 +716,7 @@ fn main() {
                 let mut tick = 0u64;
                 let mut asked = false;
                 let mut finished = finish::Tracker::default();
+                let mut starts = finish::StartTracker::default();
                 loop {
                     thread::sleep(Duration::from_millis(250));
                     tick += 1;
@@ -707,6 +749,9 @@ fn main() {
                     }
                     asked = asking;
 
+                    if let Some(report) = starts.observe(&snap) {
+                        on_copy_started(&handle, &report);
+                    }
                     if let Some(report) = finished.observe(&snap) {
                         on_copy_finished(&handle, &report);
                     }
@@ -771,9 +816,10 @@ fn main() {
                         let _ = w.minimize();
                     }
                 }
-                handle_args(app.handle(), &args);
-            } else {
-                handle_args(app.handle(), &args);
+                let _ = handle_args(app.handle(), &args);
+            } else if !handle_args(app.handle(), &args) {
+                // Opened by hand. Started with jobs (from File Explorer),
+                // the window shows only if "When the copy starts" says so.
                 bring_to_front(app.handle());
             }
             Ok(())
@@ -804,6 +850,7 @@ fn main() {
             move_job,
             move_file,
             set_job_conflict,
+            rename_job,
             queue_action,
             get_settings,
             set_settings,
