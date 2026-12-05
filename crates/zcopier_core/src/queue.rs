@@ -698,22 +698,29 @@ mod tests {
         let q = Queue::new(Fake { steps: 200, fail_on: None });
         let a = q.add(spec("a"));
         let b = q.add(spec("b"));
+        let c = q.add(spec("c"));
         wait_for(&q, a, JobStatus::Running);
         thread::sleep(Duration::from_millis(50));
+        // Paused, the job holds still, so the snapshot is stable.
+        assert!(q.pause(a));
+        wait_for(&q, b, JobStatus::Running);
+        thread::sleep(Duration::from_millis(60));
         let snap = q.snapshot();
-        let (ja, jb) = (&snap.jobs[0], &snap.jobs[1]);
+        let ja = snap.jobs.iter().find(|j| j.id == a).unwrap();
         assert!(ja.files_waiting > 0 && ja.files_waiting < 200, "{}", ja.files_waiting);
         assert_eq!(ja.pending_files.len(), PENDING_SHOWN.min(ja.files_waiting));
         // The first file listed is the one after the file being copied.
         let first: usize = ja.pending_files[0].path[1..].parse().unwrap();
         assert_eq!(first, 200 - ja.files_waiting);
         // A job that has not started has no file list yet.
-        assert!(jb.pending_files.is_empty());
-        assert_eq!(jb.files_waiting, 0);
+        let jc = snap.jobs.iter().find(|j| j.id == c).unwrap();
+        assert_eq!(jc.status, JobStatus::Queued);
+        assert!(jc.pending_files.is_empty());
+        assert_eq!(jc.files_waiting, 0);
         q.cancel(a);
         wait_for(&q, a, JobStatus::Cancelled);
         let snap = q.snapshot();
-        assert!(snap.jobs[0].pending_files.is_empty());
+        assert!(snap.jobs.iter().find(|j| j.id == a).unwrap().pending_files.is_empty());
     }
 
     #[test]
