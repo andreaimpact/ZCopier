@@ -7,11 +7,11 @@
 //! same-volume moves of whole folders.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::thread;
 
@@ -416,6 +416,21 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
     let small: Vec<Vec<CopyItem>> = groups.into_values().collect();
     let large = work.large_files;
 
+    // Every file in one list, in the order they are taken: large files first,
+    // then the small ones folder by folder. The queue shows the ones still
+    // waiting and the user can move them; workers always take the first
+    // waiting file that suits them, so a moved file is copied when its turn comes.
+    let items: Vec<&CopyItem> = large.iter().chain(small.iter().flatten()).collect();
+    let n_large = large.len();
+    // Destination folder of each small file (its group); large files have none.
+    let group_of: Vec<usize> = std::iter::repeat(usize::MAX)
+        .take(n_large)
+        .chain(small.iter().enumerate().flat_map(|(g, v)| std::iter::repeat(g).take(v.len())))
+        .collect();
+    progress.set_plan(Some(FilePlan::new(items.iter().map(|i| (i.src_path.clone(), i.size)).collect())));
+    let plan = progress.plan().expect("plan just set");
+    let next_any = || if control.is_cancelled() { None } else { plan.take(|_| true) };
+
     // Files that reached their destination and may be deleted at the source (moves).
     let copied: Mutex<Vec<(PathBuf, PathBuf, u64)>> = Mutex::new(Vec::new());
     let record = |item: &CopyItem, dest: PathBuf| {
@@ -425,52 +440,59 @@ pub fn run_job(spec: &JobSpec, control: &JobControl, progress: &LiveProgress) ->
     };
 
     if rename_mode {
-        for item in large.iter().chain(small.iter().flatten()) {
-            if control.is_cancelled() {
-                break;
-            }
-            rename_one(item, &ctx);
+        while let Some(i) = next_any() {
+            rename_one(items[i], &ctx);
         }
     } else if concurrency == 1 {
         // HDD: strictly sequential to avoid head thrashing.
-        for item in large.iter().chain(small.iter().flatten()) {
-            if control.is_cancelled() {
-                break;
-            }
-            if let Some(d) = copy_one(item, &ctx) {
-                record(item, d);
+        while let Some(i) = next_any() {
+            if let Some(d) = copy_one(items[i], &ctx) {
+                record(items[i], d);
             }
         }
     } else {
-        let small_idx = AtomicUsize::new(0);
-        let large_idx = AtomicUsize::new(0);
+        // Folders a small-file worker is in: one worker per folder, to avoid
+        // NTFS index contention. Locked before the plan, never after.
+        let busy: Mutex<HashSet<usize>> = Mutex::new(HashSet::new());
         thread::scope(|s| {
             for _ in 0..concurrency.min(2) {
                 s.spawn(|| loop {
                     if control.is_cancelled() {
                         break;
                     }
-                    let i = large_idx.fetch_add(1, Ordering::SeqCst);
-                    let Some(item) = large.get(i) else { break };
-                    if let Some(d) = copy_one(item, &ctx) {
-                        record(item, d);
+                    let Some(i) = plan.take(|i| i < n_large) else { break };
+                    if let Some(d) = copy_one(items[i], &ctx) {
+                        record(items[i], d);
                     }
                 });
             }
             for _ in 0..concurrency {
-                s.spawn(|| loop {
-                    if control.is_cancelled() {
-                        break;
-                    }
-                    let i = small_idx.fetch_add(1, Ordering::SeqCst);
-                    let Some(group) = small.get(i) else { break };
-                    for item in group {
+                s.spawn(|| {
+                    let mut mine: Option<usize> = None;
+                    loop {
                         if control.is_cancelled() {
                             break;
                         }
-                        if let Some(d) = copy_one(item, &ctx) {
-                            record(item, d);
+                        // The first waiting small file in its own folder or in a free one.
+                        let i = {
+                            let mut b = busy.lock().unwrap_or_else(|e| e.into_inner());
+                            let Some(i) = plan.take(|i| i >= n_large && (Some(group_of[i]) == mine || !b.contains(&group_of[i]))) else { break };
+                            let g = group_of[i];
+                            if mine != Some(g) {
+                                if let Some(old) = mine {
+                                    b.remove(&old);
+                                }
+                                b.insert(g);
+                                mine = Some(g);
+                            }
+                            i
+                        };
+                        if let Some(d) = copy_one(items[i], &ctx) {
+                            record(items[i], d);
                         }
+                    }
+                    if let Some(old) = mine {
+                        busy.lock().unwrap_or_else(|e| e.into_inner()).remove(&old);
                     }
                 });
             }

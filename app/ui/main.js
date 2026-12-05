@@ -169,7 +169,7 @@ function renderQueuePanel(busy) {
   panel.classList.toggle("paused", !!q.paused);
   const p = busy ? (q.overall || 0) * 100 : 100;
   $("#overall-fill").style.width = `${p.toFixed(1)}%`;
-  drawGraph($("#overall-fill").parentElement, "queue", q.bytesDone, q.totalBytes, !!q.paused);
+  drawQueueBar($("#overall-fill"), !!q.paused);
   const failed = q.jobs.some((j) => j.status === "failed");
   $("#q-pct").textContent = busy ? fmtPct(p) : failed ? t("With errors") : t("Complete");
   $("#q-pct").classList.toggle("has-errors", !busy && failed);
@@ -192,6 +192,18 @@ const histories = new Map(); // job id, or "queue" -> history
 
 function graphOn() {
   return settingsCache.speedGraph !== false;
+}
+
+/// The whole-queue bar: speed graph, or a plain thick bar (Settings).
+function queueGraphOn() {
+  return graphOn() && settingsCache.queueBar !== "bar";
+}
+
+/// Draws the whole-queue bar the way Settings asks.
+function drawQueueBar(fill, paused) {
+  const bar = fill.parentElement;
+  bar.classList.toggle("thick", !queueGraphOn());
+  drawGraph(bar, queueGraphOn() ? "queue" : null, queue.bytesDone, queue.totalBytes, paused);
 }
 
 function graphSample(key, done, total, speed) {
@@ -239,7 +251,7 @@ function sampleSpeeds(busy) {
 
 /// Turns a .progress bar into a graph (or back) and draws the history in it.
 function drawGraph(bar, key, done, total, paused) {
-  const h = graphOn() && total > 0 ? histories.get(key) : null;
+  const h = graphOn() && key != null && total > 0 ? histories.get(key) : null;
   bar.classList.toggle("graph", !!h);
   let canvas = bar.querySelector("canvas");
   if (!h) {
@@ -359,6 +371,17 @@ function miniButton(name, title, onclick, cls = "") {
   return b;
 }
 
+// Which parts of the compact queue are open. The whole list starts open; a job
+// shows its files when opened, and the job being copied starts opened.
+const miniOpen = {
+  list: (() => { try { return localStorage.getItem("zcopier-mini-queue") !== "closed"; } catch { return true; } })(),
+  jobs: new Map(), // job id -> true / false, set by the user
+};
+
+function kindLabel(j) {
+  return j.kind === "move" ? t("Move") : t("Copy");
+}
+
 function renderMini() {
   const q = queue;
   const pending = q.jobs.filter((j) => UNFINISHED.includes(j.status));
@@ -372,97 +395,189 @@ function renderMini() {
   $("#mini-sum").classList.toggle("has-errors", failedJobs.length > 0 && !pending.length);
   setIcon($("#mini-pause-all"), q.paused ? "play" : "pause", q.paused ? t("Resume queue") : t("Pause queue"));
 
-  // Whole queue.
+  // Top bar: the whole queue.
   const busy = pending.length > 0;
   const total = busy ? (q.overall || 0) * 100 : q.elapsedSecs != null ? 100 : 0;
-  $("#mini-total").classList.toggle("paused", !!q.paused);
+  $("#mini-now").classList.toggle("paused", !!q.paused || current?.status === "paused");
   $("#mini-total-fill").style.width = `${total.toFixed(1)}%`;
+  drawQueueBar($("#mini-total-fill"), !!q.paused);
   $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? (failedJobs.length ? t("With errors") : t("Complete")) : "";
   $("#mini-total-pct").classList.toggle("has-errors", !busy && failedJobs.length > 0);
   const tm = [];
-  if (busy && q.totalBytes) tm.push(t("{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }));
+  if (busy && q.totalBytes) tm.push(t(q.etaPartial ? "{done} of {total} so far" : "{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }));
+  if (busy && q.bytesPerSec > 0) tm.push(`${fmtBytes(q.bytesPerSec)}/s`);
   if (q.elapsedSecs != null) tm.push(t(busy ? "elapsed {time}" : "took {time}", { time: fmtTime(q.elapsedSecs) }));
-  if (busy && q.etaSecs != null) tm.push(t(q.etaPartial ? "at least {time} left" : "{time} left", { time: fmtTime(q.etaSecs) }));
   $("#mini-total-meta").textContent = tm.join(" · ") || t("Drop files or folders here, or use +");
 
-  // Job in progress.
+  // The job in progress: its name on top, its current file on the bottom bar.
   $("#mini-job").hidden = !current;
+  $("#mini-file").hidden = !current;
+  $("#mini-file-meta").hidden = !current;
   if (current) {
     const j = current;
-    $("#mini-job").classList.toggle("paused", j.status === "paused");
-    $("#mini-job-title").textContent = `${j.kind === "move" ? t("Move") : t("Copy")} ${jobTitle(j)}`;
+    const k = $("#mini-job-kind");
+    k.textContent = kindLabel(j);
+    k.classList.toggle("move", j.kind === "move");
+    $("#mini-job-title").textContent = jobTitle(j);
     $("#mini-job-title").title = `${j.sources.join("\n")}\n→ ${j.dest}`;
-    const p = pct(j.bytesDone, j.totalBytes);
+    $("#mini-job-lead").textContent = j.question ? t("Waiting for an answer") : j.status === "running" && j.phase === "copying" && j.etaSecs != null ? t("{time} left", { time: fmtTime(j.etaSecs) }) : "";
     const scanning = j.phase === "scanning";
-    $("#mini-job-fill").style.width = scanning ? "0" : `${p.toFixed(1)}%`;
-    drawGraph($("#mini-job-fill").parentElement, j.id, j.bytesDone, j.totalBytes, j.status === "paused");
-    $("#mini-job-pct").textContent = j.totalBytes ? fmtPct(p) : scanning ? t("Scanning…") : "";
-    const jm = [];
-    if (j.question) jm.push(t("Waiting for an answer"));
-    if (j.status === "running" && j.bytesPerSec > 0) jm.push(`${fmtBytes(j.bytesPerSec)}/s`);
-    if (j.elapsedSecs != null) jm.push(t("elapsed {time}", { time: fmtTime(j.elapsedSecs) }));
-    if (j.status === "running" && j.etaSecs != null) jm.push(t("{time} left", { time: fmtTime(j.etaSecs) }));
-    jm.push(`→ ${j.dest}`);
-    $("#mini-job-meta").textContent = jm.join(" · ");
+    const copying = j.phase === "copying" && !!j.current;
+    const fp = copying ? pct(j.currentBytes, j.currentSize) : 0;
+    $("#mini-file-fill").style.width = `${fp.toFixed(1)}%`;
+    $("#mini-file-pct").textContent = copying ? fmtPct(fp) : "";
+    $("#mini-file").classList.toggle("scanning", scanning);
+    const fm = [];
+    if (scanning) fm.push(t("Scanning…"));
+    else if (j.phase === "cleaning") fm.push(t("Cleaning up source…"));
+    else if (copying) fm.push(`${baseName(j.current)} · ${t("{done} of {total}", { done: fmtBytes(j.currentBytes), total: fmtBytes(j.currentSize) })}`);
+    if (j.totalFiles) fm.push(t("{done} of {total} files", { done: j.filesDone.toLocaleString(LOCALE), total: j.totalFiles.toLocaleString(LOCALE) }));
+    fm.push(`→ ${j.dest}`);
+    $("#mini-file-meta").textContent = fm.join(" · ");
+    $("#mini-file-meta").title = j.current || "";
     const pb = $("#mini-job-pause");
     setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? t("Resume") : t("Pause"));
     pb.onclick = () => invoke("job_action", { id: j.id, action: j.status === "paused" ? "resume" : "pause" }).then(refresh);
     $("#mini-job-cancel").onclick = () => confirmCancel(j, "cancel");
   }
 
-  // The rest of the queue, collapsed by default.
-  // Failed jobs stay listed (in red, with Retry) until they are cleared.
-  const rest = pending.filter((j) => j !== current);
+  // The queue: every unfinished job (the current one first), then the failed
+  // ones (in red, with Retry) until they are cleared. Each job opens on its files.
+  const shown = [...(current ? [current] : []), ...pending.filter((j) => j !== current), ...failedJobs];
   const doneCount = q.jobs.length - pending.length - failedJobs.length;
-  $("#mini-queue").hidden = rest.length === 0 && doneCount === 0 && failedJobs.length === 0;
+  const section = $("#mini-queue");
+  section.hidden = shown.length === 0 && doneCount === 0;
+  const waitingFiles = pending.reduce((a, j) => a + (j.filesWaiting || 0), 0);
   const qs = [];
-  if (rest.length) qs.push(rest.length === 1 ? t("Queue: 1 job left") : t("Queue: {n} jobs left", { n: rest.length }));
-  if (failedJobs.length) qs.push(withErrors(failedJobs.length));
+  if (pending.length) qs.push(pending.length === 1 ? t("1 job") : t("{n} jobs", { n: pending.length }));
+  if (waitingFiles) qs.push(waitingFiles === 1 ? t("1 file waiting") : t("{n} files waiting", { n: waitingFiles.toLocaleString(LOCALE) }));
   if (doneCount) qs.push(t("{n} finished", { n: doneCount }));
-  $("#mini-queue-sum").textContent = qs.join(" · ");
-  $("#mini-queue-sum").classList.toggle("has-errors", failedJobs.length > 0);
+  const sum = $("#mini-queue-sum");
+  sum.textContent = qs.join(" · ");
+  if (failedJobs.length) {
+    // Only the errors in red, so the rest stays readable.
+    const err = document.createElement("span");
+    err.className = "has-errors";
+    err.textContent = withErrors(failedJobs.length);
+    sum.append(qs.length ? " · " : "", err);
+  }
   // Open the list the first time a job fails, so the error is in sight.
-  if (failedJobs.length > (renderMini.failedSeen || 0)) $("#mini-queue").open = true;
+  if (failedJobs.length > (renderMini.failedSeen || 0)) miniOpen.list = true;
   renderMini.failedSeen = failedJobs.length;
-  const shown = [...rest, ...failedJobs];
-  const key = JSON.stringify(shown.map((j) => [j.id, j.status, j.question ? 1 : 0]));
+  $("#mini-queue-head").setAttribute("aria-expanded", String(miniOpen.list));
   const list = $("#mini-list");
+  list.hidden = !miniOpen.list || shown.length === 0;
+
+  const isOpen = (j) => miniOpen.jobs.has(j.id) ? miniOpen.jobs.get(j.id) : j === current;
+  const key = JSON.stringify(shown.map((j) => [j.id, j.status, j.question ? 1 : 0, isOpen(j), j.filesWaiting, (j.pendingFiles || []).slice(0, MINI_FILES).map((f) => f.index).join(), isOpen(j) ? j.current : "", j.failureCount]));
   if (list.dataset.key !== key) {
     list.dataset.key = key;
-    list.replaceChildren(...shown.map((j, i) => {
-      const li = document.createElement("li");
-      if (j.status === "failed") li.className = "failed";
-      const k = document.createElement("span");
-      k.className = j.kind === "move" ? "k move" : "k";
-      k.textContent = j.kind === "move" ? t("Move") : t("Copy");
-      const tx = document.createElement("span");
-      tx.className = "t";
-      tx.textContent = `${jobTitle(j)} → ${j.dest}`;
-      tx.title = `${j.sources.join("\n")}\n→ ${j.dest}`;
-      const st = document.createElement("span");
-      st.className = "st";
-      st.textContent = j.question ? t("Question") : STATUS_LABEL[j.status];
-      const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
-      if (j.status === "failed") {
-        const n = j.failureCount;
-        st.textContent = n === 1 ? t("1 item not transferred") : t("{n} items not transferred", { n });
-        li.title = j.failures.map((f) => `${f.path}: ${f.error}`).join("\n");
-        li.append(k, tx, st, miniButton("retry", t("Queue again"), act("retry")), miniButton("remove", t("Remove from the list"), act("remove")));
-        return li;
-      }
-      const up = miniButton("up", t("Move up"), () => moveBy(j.id, -1));
-      up.disabled = i === 0;
-      const down = miniButton("down", t("Move down"), () => moveBy(j.id, 1));
-      down.disabled = i === rest.length - 1;
-      const hold = j.status === "queued" || j.status === "running"
-        ? miniButton("pause", j.status === "queued" ? t("Hold (don't start)") : t("Pause"), act("pause"))
-        : miniButton("play", t("Resume"), act("resume"));
-      const rm = miniButton("remove", t("Cancel and remove from the list"), () => confirmCancel(j, "remove"), "danger");
-      li.append(k, tx, st, up, down, hold, rm);
-      return li;
-    }));
+    const waiting = shown.filter((j) => j.status !== "failed" && j !== current);
+    list.replaceChildren(...shown.map((j) => miniJobItem(j, j === current, isOpen(j), waiting.indexOf(j), waiting.length)));
+  }
+  // Only the percentage of the file being copied changes between rebuilds.
+  if (current) {
+    const live = list.querySelector(`li[data-id="${current.id}"] .mf-now .mf-size`);
+    if (live) live.textContent = current.phase === "copying" ? t("copying {pct}", { pct: fmtPct(pct(current.currentBytes, current.currentSize)) }) : "";
   }
   fitWindow();
+}
+
+/// Up and down buttons that move a waiting file in its job's order.
+function fileArrows(job, f, n, count) {
+  const move = (delta) => () => invoke("move_file", { id: job.id, file: f.index, delta }).then(refresh);
+  const up = miniButton("up", t("Copy sooner"), move(-1), "mf-btn");
+  up.disabled = n === 0;
+  const down = miniButton("down", t("Copy later"), move(1), "mf-btn");
+  down.disabled = n === count - 1;
+  return [up, down];
+}
+
+/// How many waiting files a job shows in the compact list.
+const MINI_FILES = 30;
+
+function miniJobItem(j, isCurrent, open, index, count) {
+  const li = document.createElement("li");
+  li.dataset.id = j.id;
+  if (j.status === "failed") li.className = "failed";
+  const row = document.createElement("div");
+  row.className = "mq-job";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "mq-toggle";
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.onclick = () => {
+    miniOpen.jobs.set(j.id, !open);
+    renderMini();
+  };
+  const chev = document.createElement("span");
+  chev.className = "chev";
+  chev.setAttribute("aria-hidden", "true");
+  const k = document.createElement("span");
+  k.className = j.kind === "move" ? "k move" : "k";
+  k.textContent = kindLabel(j);
+  const tx = document.createElement("span");
+  tx.className = "t";
+  tx.textContent = `${jobTitle(j)} → ${j.dest}`;
+  tx.title = `${j.sources.join("\n")}\n→ ${j.dest}`;
+  const st = document.createElement("span");
+  st.className = "st";
+  if (j.question) st.textContent = t("Question");
+  else if (j.status === "failed") st.textContent = j.failureCount === 1 ? t("1 item not transferred") : t("{n} items not transferred", { n: j.failureCount });
+  else if (j.filesWaiting) st.textContent = j.filesWaiting === 1 ? t("1 file waiting") : t("{n} files waiting", { n: j.filesWaiting.toLocaleString(LOCALE) });
+  else if (j.status === "running" && j.phase === "scanning") st.textContent = t("Scanning…");
+  else st.textContent = `${STATUS_LABEL[j.status]} · ${j.sources.length === 1 ? t("1 item") : t("{n} items", { n: j.sources.length })}`;
+  toggle.append(chev, k, tx, st);
+  row.append(toggle);
+
+  const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
+  if (j.status === "failed") {
+    row.append(miniButton("retry", t("Queue again"), act("retry")), miniButton("remove", t("Remove from the list"), act("remove")));
+  } else if (!isCurrent) {
+    const up = miniButton("up", t("Move up"), () => moveBy(j.id, -1));
+    up.disabled = index <= 0;
+    const down = miniButton("down", t("Move down"), () => moveBy(j.id, 1));
+    down.disabled = index === count - 1;
+    const hold = j.status === "queued" || j.status === "running"
+      ? miniButton("pause", j.status === "queued" ? t("Hold (don't start)") : t("Pause"), act("pause"))
+      : miniButton("play", t("Resume"), act("resume"));
+    const rm = miniButton("remove", t("Cancel and remove from the list"), () => confirmCancel(j, "remove"), "danger");
+    row.append(up, down, hold, rm);
+  }
+  li.append(row);
+  if (!open) return li;
+
+  const files = document.createElement("ul");
+  files.className = "mq-files";
+  const fileLine = (name, title, size, cls = "", arrows = null) => {
+    const f = document.createElement("li");
+    if (cls) f.className = cls;
+    const n = document.createElement("span");
+    n.className = "mf-name";
+    n.textContent = name;
+    if (title) n.title = title;
+    const sz = document.createElement("span");
+    sz.className = "mf-size";
+    sz.textContent = size;
+    f.append(n, sz);
+    if (arrows) f.append(...arrows);
+    return f;
+  };
+  const shownFiles = (j.pendingFiles || []).slice(0, MINI_FILES);
+  if (j.status === "failed") {
+    for (const f of j.failures.slice(0, MINI_FILES)) files.append(fileLine(baseName(f.path), `${f.path}: ${f.error}`, "", "mf-err"));
+  } else if (j.filesWaiting || ((j.status === "running" || j.status === "paused") && j.current)) {
+    if (j.current && j.phase === "copying") files.append(fileLine(baseName(j.current), j.current, "", "mf-now"));
+    shownFiles.forEach((f, n) => files.append(fileLine(baseName(f.path), f.path, fmtBytes(f.size), "", fileArrows(j, f, n, j.filesWaiting))));
+    const more = (j.filesWaiting || 0) - Math.min(MINI_FILES, (j.pendingFiles || []).length);
+    if (more > 0) files.append(fileLine(more === 1 ? t("… and 1 more file") : t("… and {n} more files", { n: more.toLocaleString(LOCALE) }), "", "", "mf-more"));
+  } else {
+    // Not started: the files inside the folders are known only after the scan.
+    for (const s of j.sources.slice(0, MINI_FILES)) files.append(fileLine(baseName(s), s, ""));
+    files.append(fileLine(t("The files inside folders show up when the job starts."), "", "", "mf-more"));
+  }
+  li.append(files);
+  return li;
 }
 
 let fittedHeight = 0;
@@ -477,14 +592,18 @@ async function fitWindow() {
     }
     return;
   }
-  let h = Math.ceil($("#mini").scrollHeight);
+  // Measure after layout, so a list that just opened counts.
+  await new Promise((r) => requestAnimationFrame(r));
+  if (!document.body.classList.contains("compact")) return;
+  let h = Math.ceil($("#mini").getBoundingClientRect().height);
   const banner = $("#update-banner");
   if (!banner.hidden) h += Math.ceil(banner.offsetHeight) + 8;
   if ($("#dlg-ask").open) h = Math.max(h, 440); // room for the conflict question
   if ($("#dlg-cancel").open) h = Math.max(h, 300);
   if (Math.abs(h - fittedHeight) < 2) return;
   fittedHeight = h;
-  await invoke("set_compact_window", { height: h }).catch(() => {});
+  // On failure, forget the height so the next render tries again.
+  await invoke("set_compact_window", { height: h }).catch(() => { fittedHeight = -1; });
 }
 
 function createRow(id) {
@@ -505,6 +624,9 @@ function createRow(id) {
     e.preventDefault();
     invoke("open_folder", { path: e.currentTarget.textContent });
   };
+  el.querySelector(".pending").addEventListener("toggle", (e) => {
+    if (e.target.open) { delete e.target.dataset.key; render(); }
+  });
   const sel = el.querySelector(".conflict");
   fillConflictSelect(sel);
   sel.onchange = () => invoke("set_job_conflict", { id, conflict: sel.value }).then(refresh);
@@ -595,6 +717,47 @@ function updateRow(el, job, index) {
   el.classList.toggle("partial", s === "failed" && job.filesDone > 0);
   el.querySelector(".elapsed").textContent = job.elapsedSecs != null ? t(finished ? "took {time}" : "elapsed {time}", { time: fmtTime(job.elapsedSecs) }) : "";
   el.querySelector(".current").textContent = job.status === "running" || job.status === "paused" ? job.current : "";
+
+  // The files still waiting in this job (the next ones), or, before it starts,
+  // the items picked: the files inside folders are known only after the scan.
+  const pend = el.querySelector(".pending");
+  const files = job.pendingFiles || [];
+  const notStarted = (s === "queued" || s === "held") && job.sources.length > 1;
+  pend.hidden = !(job.filesWaiting > 0 && (s === "running" || s === "paused")) && !notStarted;
+  if (!pend.hidden) {
+    pend.classList.toggle("items", notStarted);
+    pend.querySelector("summary").textContent = notStarted
+      ? t("{n} items picked", { n: job.sources.length })
+      : job.filesWaiting === 1 ? t("1 file waiting") : t("{n} files waiting", { n: job.filesWaiting.toLocaleString(LOCALE) });
+    const key = notStarted ? `s${job.sources.length}` : `${job.filesWaiting}|${files.map((f) => f.index).join()}`;
+    if (pend.dataset.key !== key && (pend.open || pend.dataset.key == null)) {
+      pend.dataset.key = key;
+      const rowsOf = notStarted
+        ? job.sources.map((p) => [baseName(p), dirName(p), "", null])
+        : files.map((f) => [baseName(f.path), dirName(f.path), fmtBytes(f.size), f]);
+      pend.querySelector("ol").replaceChildren(...rowsOf.map(([name, dir, size, f], n) => {
+        const li = document.createElement("li");
+        for (const [cls, text] of [["pf-name", name], ["pf-dir", dir], ["pf-size", size]]) {
+          const sp = document.createElement("span");
+          sp.className = cls;
+          sp.textContent = text;
+          sp.title = text;
+          li.append(sp);
+        }
+        const btns = document.createElement("span");
+        btns.className = "pf-btns";
+        if (f) btns.append(...fileArrows(job, f, n, job.filesWaiting));
+        li.append(btns);
+        return li;
+      }));
+      const more = notStarted ? 0 : job.filesWaiting - files.length;
+      const p = pend.querySelector(".pending-more");
+      p.textContent = notStarted
+        ? t("The files inside folders show up when the job starts.")
+        : more > 0 ? t("… and {n} more files (the list shows the next {shown})", { n: more.toLocaleString(LOCALE), shown: files.length }) : "";
+      p.hidden = !p.textContent;
+    }
+  }
 
   const fails = el.querySelector(".failures");
   fails.hidden = job.failureCount === 0;
@@ -881,7 +1044,11 @@ $("#mini-expand").onclick = () => setCompact(false);
 $("#mini-new").onclick = () => { setCompact(false); openNewJob(); };
 $("#mini-settings").onclick = async () => { await setCompact(false); $("#btn-settings").click(); };
 $("#mini-pause-all").onclick = () => $("#btn-pause-all").click();
-$("#mini-queue").addEventListener("toggle", fitWindow);
+$("#mini-queue-head").onclick = () => {
+  miniOpen.list = !miniOpen.list;
+  try { localStorage.setItem("zcopier-mini-queue", miniOpen.list ? "open" : "closed"); } catch {}
+  renderMini();
+};
 
 $("#btn-pause-all").onclick = () => invoke("queue_action", { action: queue.paused ? "resume-all" : "pause-all" }).then(refresh);
 $("#btn-clear").onclick = () => invoke("queue_action", { action: "clear-finished" }).then(refresh);
@@ -916,6 +1083,7 @@ async function openSettings() {
   $("#set-language").value = s.language || "auto";
   $("#set-theme").value = s.theme || "auto";
   $("#set-graph").checked = s.speedGraph !== false;
+  $("#set-queue-bar").value = s.queueBar === "bar" ? "bar" : "graph";
   $("#set-finish").value = s.onFinish || "notify";
   $("#set-finish-errors").value = s.onFinishErrors === "notify" ? "notify" : "open";
   showUpdateStatus();
@@ -941,6 +1109,7 @@ async function saveSettings(e) {
       language: $("#set-language").value,
       theme: $("#set-theme").value,
       speedGraph: $("#set-graph").checked,
+      queueBar: $("#set-queue-bar").value,
       onFinish: $("#set-finish").value,
       onFinishErrors: $("#set-finish-errors").value,
     });
@@ -959,7 +1128,7 @@ $("#set-start-compact").onchange = saveSettings;
 $("#set-updates").onchange = saveSettings;
 $("#set-finish").onchange = saveSettings;
 $("#set-finish-errors").onchange = saveSettings;
-$("#set-graph").onchange = (e) => {
+$("#set-queue-bar").onchange = $("#set-graph").onchange = (e) => {
   saveSettings(e);
   render();
 };
@@ -1358,11 +1527,32 @@ function fakeQueue() {
   q.overall = fakeSim.done / q.totalBytes;
   j.etaSecs = q.etaSecs = Math.round((7.2e9 - fakeSim.done) / fakeSim.speed);
   j.elapsedSecs = q.elapsedSecs = Math.round(fakeSim.t);
+  // Waiting files follow the bytes copied (about 4 MB each in the preview).
+  const started = Math.min(1840, Math.floor(fakeSim.done / 3.9e6));
+  j.filesDone = started;
+  j.filesWaiting = 1840 - started - 1;
+  // The preview keeps its own file order so the arrows can be tried.
+  const order = (fakeSim.order ||= Array.from({ length: 1840 }, (_, i) => i)).filter((n) => n > started);
+  j.pendingFiles = order.slice(0, 100).map((n) => {
+    const file = (o) => ({ index: n, ...o });
+    return file(
+n % 9 === 0
+      ? { path: `C:\\Foto\\Vacanze 2026\\Video\\VID_${String(400 + n).padStart(4, "0")}.MP4`, size: 1.2e9 }
+      : { path: `C:\\Foto\\Vacanze 2026\\IMG_${String(1441 + n).padStart(4, "0")}.CR3`, size: 45e6 + (n % 7) * 1.3e6 });
+  });
+  j.current = `C:\\Foto\\Vacanze 2026\\IMG_${String(1441 + started).padStart(4, "0")}.CR3`;
+  j.currentBytes = (fakeSim.done % 3.9e6) / 3.9e6 * 48e6;
   return q;
 }
 
-function fakeInvoke(cmd) {
+function fakeInvoke(cmd, args) {
   if (cmd === "get_queue") return Promise.resolve(fakeQueue());
+  if (cmd === "move_file") {
+    const o = fakeSimState().order || [];
+    const at = o.indexOf(args.file), to = at + args.delta;
+    if (at >= 0 && to >= 0 && to < o.length) [o[at], o[to]] = [o[to], o[at]];
+    return Promise.resolve(true);
+  }
   return fakeInvokeRest(cmd);
 }
 
@@ -1371,7 +1561,7 @@ function fakeQueueStatic() {
     version: 1, paused: false, maxParallel: 1, overall: 0.42, totalBytes: 7.3e9, bytesDone: 3.1e9, bytesPerSec: 412e6, etaSecs: 11, etaPartial: true, elapsedSecs: 83,
     jobs: [
       { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", currentBytes: 31e6, currentSize: 48e6, elapsedSecs: 83, bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
-      { id: 2, kind: "move", sources: ["D:\\Download\\iso"], dest: "F:\\Archivio", conflict: "ask", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
+      { id: 2, kind: "move", sources: ["D:\\Download\\Ubuntu-26.04.iso", "D:\\Download\\Win11_24H2.iso", "D:\\Download\\driver"], dest: "F:\\Archivio", conflict: "ask", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
       { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", elapsedSecs: 4, bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
     ],
   };

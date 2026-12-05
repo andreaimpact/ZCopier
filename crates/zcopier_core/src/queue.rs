@@ -12,6 +12,9 @@ use crate::model::*;
 
 /// Runs a single job. The real implementation is the Windows copy engine;
 /// tests use a fake.
+/// How many of a job's waiting files the queue snapshot lists.
+pub const PENDING_SHOWN: usize = 100;
+
 pub trait Executor: Send + Sync + 'static {
     fn run(&self, spec: &JobSpec, control: &JobControl, progress: &LiveProgress) -> JobOutcome;
 }
@@ -456,6 +459,21 @@ impl Queue {
         true
     }
 
+    /// Moves a waiting file of a running or paused job one place up
+    /// (`delta` < 0) or down, so it is copied sooner or later.
+    pub fn move_file(&self, id: u64, file: usize, delta: isize) -> bool {
+        let st = self.lock();
+        let Some(job) = st.jobs.iter().find(|j| j.id == id && !j.removed) else { return false };
+        if !job.status.is_active() {
+            return false;
+        }
+        let moved = job.progress.plan().is_some_and(|p| p.move_file(file, delta));
+        if moved {
+            self.changed(st);
+        }
+        moved
+    }
+
     /// Pauses everything: running jobs pause and no new job starts.
     pub fn pause_all(&self) {
         let mut st = self.lock();
@@ -533,6 +551,8 @@ impl Queue {
                         unmeasured = true;
                     }
                 }
+                // Only a started job has files waiting; a cancelled one has none left.
+                let plan = if j.status.is_active() { p.plan() } else { None };
                 let eta = if running && bps > 1.0 && total_bytes > bytes_done {
                     Some(((total_bytes - bytes_done) as f64 / bps).ceil() as u64)
                 } else {
@@ -565,6 +585,8 @@ impl Queue {
                         .collect(),
                     failure_count: j.failures.len(),
                     question: j.question.clone(),
+                    pending_files: plan.as_ref().map(|p| p.next(PENDING_SHOWN)).unwrap_or_default(),
+                    files_waiting: plan.as_ref().map(|p| p.waiting()).unwrap_or(0),
                 }
             })
             .collect();
@@ -630,7 +652,10 @@ mod tests {
             progress.set_phase(Phase::Copying);
             progress.total_bytes.store(self.steps * 10, Ordering::SeqCst);
             progress.total_files.store(self.steps as usize, Ordering::SeqCst);
+            progress.set_plan(Some(FilePlan::new((0..self.steps).map(|i| (PathBuf::from(format!("f{i}")), 10)).collect())));
+            let plan = progress.plan().unwrap();
             for _ in 0..self.steps {
+                plan.take(|_| true);
                 if !control.wait_if_paused() {
                     return JobOutcome { failures: vec![], cancelled: true };
                 }
@@ -682,6 +707,52 @@ mod tests {
         let snap = q.snapshot();
         assert_eq!(snap.jobs[1].failure_count, 1);
         assert_eq!(snap.jobs[0].bytes_done, 50);
+    }
+
+    #[test]
+    fn running_job_lists_its_waiting_files() {
+        let q = Queue::new(Fake { steps: 200, fail_on: None });
+        let a = q.add(spec("a"));
+        let b = q.add(spec("b"));
+        let c = q.add(spec("c"));
+        wait_for(&q, a, JobStatus::Running);
+        thread::sleep(Duration::from_millis(50));
+        // Paused, the job holds still, so the snapshot is stable.
+        assert!(q.pause(a));
+        wait_for(&q, b, JobStatus::Running);
+        thread::sleep(Duration::from_millis(60));
+        let snap = q.snapshot();
+        let ja = snap.jobs.iter().find(|j| j.id == a).unwrap();
+        assert!(ja.files_waiting > 0 && ja.files_waiting < 200, "{}", ja.files_waiting);
+        assert_eq!(ja.pending_files.len(), PENDING_SHOWN.min(ja.files_waiting));
+        // The first file listed is the one after the file being copied.
+        let first: usize = ja.pending_files[0].path[1..].parse().unwrap();
+        assert_eq!(first, 200 - ja.files_waiting);
+        // A job that has not started has no file list yet.
+        let jc = snap.jobs.iter().find(|j| j.id == c).unwrap();
+        assert_eq!(jc.status, JobStatus::Queued);
+        assert!(jc.pending_files.is_empty());
+        assert_eq!(jc.files_waiting, 0);
+        q.cancel(a);
+        wait_for(&q, a, JobStatus::Cancelled);
+        let snap = q.snapshot();
+        assert!(snap.jobs.iter().find(|j| j.id == a).unwrap().pending_files.is_empty());
+    }
+
+    #[test]
+    fn moving_a_waiting_file_reorders_the_list() {
+        let q = Queue::new(Fake { steps: 200, fail_on: None });
+        let a = q.add(spec("a"));
+        wait_for(&q, a, JobStatus::Running);
+        assert!(q.pause(a));
+        thread::sleep(Duration::from_millis(60));
+        let before: Vec<usize> = q.snapshot().jobs[0].pending_files.iter().map(|f| f.index).collect();
+        assert!(q.move_file(a, before[2], -1));
+        let after: Vec<usize> = q.snapshot().jobs[0].pending_files.iter().map(|f| f.index).collect();
+        assert_eq!(after[1], before[2]);
+        assert_eq!(after[2], before[1]);
+        assert!(!q.move_file(a, before[0], -1), "first waiting file can't go higher");
+        assert!(!q.move_file(999, 0, 1));
     }
 
     #[test]

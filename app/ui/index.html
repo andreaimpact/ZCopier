@@ -42,25 +42,37 @@
         <button class="ib" id="mini-settings" data-icon="gear" title="Settings" aria-label="Settings"></button>
       </div>
     </div>
-    <div class="mini-block" id="mini-total">
-      <div class="mini-line"><b>Total</b><span class="mini-pct" id="mini-total-pct"></span></div>
-      <div class="progress mini-progress"><div class="fill" id="mini-total-fill"></div></div>
-      <div class="mini-meta" id="mini-total-meta"></div>
-    </div>
-    <div class="mini-block" id="mini-job">
-      <div class="mini-line">
+    <!-- Now: the whole queue on top, the file being copied below -->
+    <div class="mini-block" id="mini-now">
+      <div class="mini-line" id="mini-job">
+        <span class="k" id="mini-job-kind"></span>
         <span class="mini-job-title" id="mini-job-title"></span>
-        <span class="mini-pct" id="mini-job-pct"></span>
+        <span class="mini-lead" id="mini-job-lead"></span>
         <button class="ib" id="mini-job-pause" data-icon="pause" title="Pause" aria-label="Pause"></button>
         <button class="ib" id="mini-job-cancel" data-icon="stop" title="Cancel the job" aria-label="Cancel the job"></button>
       </div>
-      <div class="progress mini-progress"><div class="fill" id="mini-job-fill"></div></div>
-      <div class="mini-meta" id="mini-job-meta"></div>
+      <div class="mini-bar" id="mini-total">
+        <span class="mini-lbl">Queue</span>
+        <div class="progress mini-progress"><div class="fill" id="mini-total-fill"></div></div>
+        <span class="mini-pct" id="mini-total-pct"></span>
+      </div>
+      <div class="mini-bar" id="mini-file">
+        <span class="mini-lbl">File</span>
+        <div class="progress mini-progress thin"><div class="fill" id="mini-file-fill"></div></div>
+        <span class="mini-pct" id="mini-file-pct"></span>
+      </div>
+      <div class="mini-meta" id="mini-file-meta"></div>
+      <div class="mini-meta" id="mini-total-meta"></div>
     </div>
-    <details id="mini-queue" class="mini-queue">
-      <summary id="mini-queue-sum"></summary>
+    <!-- The queue: every job, and inside each job its files -->
+    <section id="mini-queue" class="mini-block mini-queue" aria-labelledby="mini-queue-head">
+      <button type="button" class="mq-head" id="mini-queue-head" aria-expanded="true" aria-controls="mini-list">
+        <span class="chev" aria-hidden="true"></span>
+        <b>Queue</b>
+        <span class="mq-sum" id="mini-queue-sum"></span>
+      </button>
       <ol id="mini-list"></ol>
-    </details>
+    </section>
   </section>
 
   <section class="qpanel" id="qpanel" hidden aria-label="Progress of the whole queue">
@@ -147,6 +159,11 @@
         <option value="dark">Dark</option>
       </select>
       <label class="check"><input type="checkbox" id="set-graph"> Show the transfer speed as a graph behind the progress bars</label>
+      <label class="field-label" for="set-queue-bar">Whole-queue bar</label>
+      <select id="set-queue-bar">
+        <option value="graph">Speed graph</option>
+        <option value="bar">Thick bar</option>
+      </select>
       <label class="field-label" for="set-conflict">Default rule when a file already exists</label>
       <select id="set-conflict"></select>
       <label class="field-label" for="set-parallel">Jobs running at the same time</label>
@@ -295,6 +312,14 @@
           <span class="elapsed"></span>
         </div>
         <div class="current muted"></div>
+        <details class="pending" hidden>
+          <summary></summary>
+          <div class="pending-box">
+            <div class="pending-head"><span>File</span><span>Folder</span><span>Size</span></div>
+            <ol></ol>
+            <p class="pending-more muted"></p>
+          </div>
+        </details>
         <details class="failures" hidden>
           <summary></summary>
           <ul></ul>

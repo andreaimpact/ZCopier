@@ -48,6 +48,9 @@ struct Settings {
     theme: String,
     /// Draw the transfer speed as a graph behind the progress bars.
     speed_graph: bool,
+    /// How the whole-queue bar looks: "graph" (speed graph, when `speed_graph`
+    /// is on) or "bar" (a plain, thick bar).
+    queue_bar: String,
     /// What to do when the queue has finished its work.
     on_finish: FinishAction,
     /// The same when some files could not be transferred ("nothing" counts as "notify").
@@ -58,7 +61,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open, presets: Vec::new() }
+        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, queue_bar: "graph".into(), on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open, presets: Vec::new() }
     }
 }
 
@@ -279,6 +282,11 @@ fn set_default_handler(enabled: bool) -> CmdResult<bool> {
 #[tauri::command]
 fn move_job(state: tauri::State<AppState>, id: u64, index: usize) -> bool {
     state.queue.move_to(id, index)
+}
+
+#[tauri::command]
+fn move_file(state: tauri::State<AppState>, id: u64, file: usize, delta: isize) -> bool {
+    state.queue.move_file(id, file, delta)
 }
 
 #[tauri::command]
@@ -794,6 +802,7 @@ fn main() {
             add_job,
             job_action,
             move_job,
+            move_file,
             set_job_conflict,
             queue_action,
             get_settings,
