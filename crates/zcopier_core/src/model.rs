@@ -117,6 +117,20 @@ pub struct JobSpec {
     /// Empty the clipboard when a move finishes cleanly (used for "paste" after Ctrl+X).
     #[serde(default)]
     pub clear_clipboard: bool,
+    /// The job's name before the user renames it (a preset's name); empty
+    /// means the name comes from the sources.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// At most this many characters in a job's name.
+pub const NAME_MAX: usize = 120;
+
+/// A job name as it is kept: one line, no control characters, spaces
+/// trimmed, at most [`NAME_MAX`] characters.
+pub fn clean_name(name: &str) -> String {
+    let one_line: String = name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    one_line.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NAME_MAX).collect()
 }
 
 /// Lifecycle of a job inside the queue.
@@ -478,6 +492,10 @@ pub struct FailureView {
 #[serde(rename_all = "camelCase")]
 pub struct JobView {
     pub id: u64,
+    /// The name the user gave the job in the queue; empty when not renamed.
+    pub name: String,
+    /// The name it has otherwise (a preset's name); empty means it comes from the sources.
+    pub default_name: String,
     pub kind: JobKind,
     pub sources: Vec<String>,
     pub dest: String,
@@ -505,6 +523,31 @@ pub struct JobView {
     pub pending_files: Vec<PendingFileView>,
     /// How many files the job has not started yet (all of them, not just `pending_files`).
     pub files_waiting: usize,
+}
+
+impl JobView {
+    /// The name shown for the job: the one the user gave it, else the
+    /// preset's, else `None` (the caller names it after its sources).
+    pub fn label(&self) -> Option<&str> {
+        [self.name.as_str(), self.default_name.as_str()].into_iter().find(|n| !n.is_empty())
+    }
+
+    /// The name shown for the job, as the queue shows it: its own name, or
+    /// "first source and N more".
+    pub fn title(&self) -> String {
+        if let Some(name) = self.label() {
+            return name.to_string();
+        }
+        let first = self
+            .sources
+            .first()
+            .map(|p| p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(p).to_string())
+            .unwrap_or_default();
+        match self.sources.len().saturating_sub(1) {
+            0 => first,
+            more => format!("{first} {} {more}", crate::i18n::tr("and", "e altri")),
+        }
+    }
 }
 
 /// Snapshot of the whole queue, sent to the UI.

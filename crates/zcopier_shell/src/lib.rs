@@ -918,20 +918,24 @@ impl IContextMenu_Impl for Extension_Impl {
                     sources: st.files.clone(),
                     clear_clipboard: false,
                     pos: p.pos,
+                    // A preset with no name of its own is labelled with its
+                    // destination in the menu; in the queue it keeps the
+                    // usual name, after its sources.
+                    name: if p.dest.as_os_str() == p.name.as_str() { String::new() } else { p.name.clone() },
                 }
             }
-            Op::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
-            Op::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, pos },
-            Op::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, pos },
+            Op::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, pos, name: String::new() },
+            Op::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, pos, name: String::new() },
+            Op::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, pos, name: String::new() },
             Op::MoveHere => {
                 // A plain-drag "move" that came from a cut-and-paste empties the clipboard like Explorer.
                 let from_paste = st.preferred_effect.is_some();
-                Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: from_paste, pos }
+                Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: from_paste, pos, name: String::new() }
             }
             Op::PasteInto | Op::PasteHere => {
                 let dest = if cmd.op == Op::PasteInto { st.files.first().cloned() } else { st.folder.clone() };
                 let Some((sources, is_move)) = read_clipboard() else { return Err(E_FAIL.into()) };
-                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, pos }
+                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, pos, name: String::new() }
             }
         };
         launch(&job).map_err(|_| Error::from(E_FAIL))
@@ -963,6 +967,8 @@ struct Job {
     sources: Vec<PathBuf>,
     clear_clipboard: bool,
     pos: Pos,
+    /// The job's name in the queue (a preset's); empty: named after its sources.
+    name: String,
 }
 
 /// Same format as `zcopier_core::jobfile` (kept dependency-free here on purpose).
@@ -980,6 +986,9 @@ fn job_text(job: &Job) -> String {
         Pos::Now => s.push_str("position=now\n"),
         Pos::Top => s.push_str("position=top\n"),
         Pos::End => {}
+    }
+    if !job.name.is_empty() {
+        s.push_str(&format!("name={}\n", job.name.replace(['\r', '\n'], " ")));
     }
     for src in &job.sources {
         s.push_str(&format!("src={}\n", src.display()));

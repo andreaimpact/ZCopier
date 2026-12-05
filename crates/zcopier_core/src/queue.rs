@@ -22,6 +22,8 @@ pub trait Executor: Send + Sync + 'static {
 struct Job {
     id: u64,
     spec: JobSpec,
+    /// The name the user gave the job in the queue (empty: not renamed).
+    name: String,
     status: JobStatus,
     control: Arc<JobControl>,
     progress: Arc<LiveProgress>,
@@ -336,6 +338,7 @@ impl Queue {
         st.jobs.insert(index, Job {
             id,
             spec,
+            name: String::new(),
             status: JobStatus::Queued,
             control: Arc::new(JobControl::new()),
             progress: Arc::new(LiveProgress::new()),
@@ -443,6 +446,21 @@ impl Queue {
         job.failures.clear();
         job.started = None;
         job.ended = None;
+        self.changed(st);
+        true
+    }
+
+    /// Gives a job a name of the user's own, in any state. An empty (or
+    /// blank) name puts back the default one. The name is only shown: it
+    /// changes nothing in what the job does.
+    pub fn rename(&self, id: u64, name: &str) -> bool {
+        let mut st = self.lock();
+        let Some(job) = st.find(id) else { return false };
+        let name = crate::model::clean_name(name);
+        if job.name == name {
+            return true;
+        }
+        job.name = name;
         self.changed(st);
         true
     }
@@ -560,6 +578,8 @@ impl Queue {
                 };
                 JobView {
                     id: j.id,
+                    name: j.name.clone(),
+                    default_name: j.spec.name.clone(),
                     kind: j.spec.kind,
                     sources: j.spec.sources.iter().map(|s| display_path(s)).collect(),
                     dest: display_path(&j.spec.dest),
@@ -678,6 +698,7 @@ mod tests {
             dest: PathBuf::from(dest),
             conflict: ConflictPolicy::Rename,
             clear_clipboard: false,
+            name: String::new(),
         }
     }
 
@@ -811,6 +832,27 @@ mod tests {
     }
 
     #[test]
+    fn rename_in_any_state_and_back_to_the_default() {
+        let q = Queue::new(Fake { steps: 10, fail_on: None });
+        let a = q.add(JobSpec { name: "Photos to NAS".into(), ..spec("a") });
+        let job = |id| q.snapshot().jobs.into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(job(a).label(), Some("Photos to NAS"));
+        wait_for(&q, a, JobStatus::Running);
+        assert!(q.rename(a, "  Holiday\n photos  "));
+        assert_eq!((job(a).name.as_str(), job(a).label()), ("Holiday photos", Some("Holiday photos")));
+        wait_for(&q, a, JobStatus::Done);
+        assert!(q.rename(a, "Holiday 2026"));
+        assert_eq!(job(a).label(), Some("Holiday 2026"));
+        // Clearing the name puts back the preset's.
+        assert!(q.rename(a, "   "));
+        assert_eq!((job(a).name.as_str(), job(a).label()), ("", Some("Photos to NAS")));
+        let b = q.add(spec("b"));
+        assert_eq!(job(b).label(), None);
+        assert!(!q.rename(999, "x"));
+        assert_eq!(clean_name(&"x".repeat(500)).chars().count(), NAME_MAX);
+    }
+
+    #[test]
     fn add_top_runs_next() {
         let q = Queue::new(Fake { steps: 10, fail_on: None });
         let a = q.add(spec("a"));
@@ -940,6 +982,7 @@ mod tests {
             dest: PathBuf::from(dest),
             conflict: ConflictPolicy::Rename,
             clear_clipboard: false,
+            name: String::new(),
         }
     }
 

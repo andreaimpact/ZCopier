@@ -12,6 +12,7 @@
 //! conflict=rename    (optional: rename | skip | overwrite | overwrite-if-newer)
 //! clear-clipboard=1  (optional: empty the clipboard after a clean move)
 //! position=top       (optional: end (default) | top = run next | now = start right away)
+//! name=Photos to NAS (optional: the job's name in the queue, e.g. a preset's)
 //! src=C:\a.txt       (one line per source)
 //! ```
 
@@ -32,6 +33,8 @@ pub struct JobRequest {
     pub clear_clipboard: bool,
     /// Where the job goes in the queue.
     pub position: Position,
+    /// The job's name (a preset's); empty: named after its sources.
+    pub name: String,
 }
 
 impl JobRequest {
@@ -42,6 +45,7 @@ impl JobRequest {
             dest,
             conflict: self.conflict.unwrap_or(default_conflict),
             clear_clipboard: self.clear_clipboard,
+            name: self.name,
         }
     }
 }
@@ -59,6 +63,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
     let mut conflict = None;
     let mut clear_clipboard = false;
     let mut position = Position::End;
+    let mut name = String::new();
     let mut sources = Vec::new();
     for line in lines {
         let line = line.trim_end_matches('\r');
@@ -77,6 +82,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
             }
             "clear-clipboard" => clear_clipboard = value.trim() == "1",
             "position" => position = Position::parse(value).unwrap_or(Position::End),
+            "name" => name = crate::model::clean_name(value),
             "src" => sources.push(PathBuf::from(value)),
             _ => {} // unknown keys are ignored so newer shell extensions keep working
         }
@@ -90,7 +96,7 @@ pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
     } else if dest.is_none() {
         return Err("destinazione mancante (dest=)".into());
     }
-    Ok(JobRequest { kind, sources, dest, conflict, clear_clipboard, position })
+    Ok(JobRequest { kind, sources, dest, conflict, clear_clipboard, position, name })
 }
 
 pub fn write_job_text(req: &JobRequest) -> String {
@@ -110,6 +116,9 @@ pub fn write_job_text(req: &JobRequest) -> String {
     }
     if req.position != Position::End {
         out.push_str(&format!("position={}\n", req.position.as_str()));
+    }
+    if !req.name.is_empty() {
+        out.push_str(&format!("name={}\n", crate::model::clean_name(&req.name)));
     }
     for s in &req.sources {
         out.push_str(&format!("src={}\n", s.display()));
@@ -185,7 +194,7 @@ where
             if paths.is_empty() {
                 return Err(format!("uso: zcopier {} <sorgenti...> <destinazione>", kind.as_str()));
             }
-            out.push(JobRequest { kind, sources: paths, dest, conflict, clear_clipboard: false, position });
+            out.push(JobRequest { kind, sources: paths, dest, conflict, clear_clipboard: false, position, name: String::new() });
             continue;
         }
         i += 1;
@@ -206,6 +215,7 @@ mod tests {
             conflict: Some(ConflictPolicy::Skip),
             clear_clipboard: true,
             position: Position::Now,
+            name: "Photos to NAS".into(),
         };
         assert_eq!(parse_job_text(&write_job_text(&req)).unwrap(), req);
     }

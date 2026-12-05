@@ -174,6 +174,13 @@
         <option value="4">4</option>
       </select>
       <label class="check"><input type="checkbox" id="set-by-disk"> Start jobs on disks not already in use right away, in parallel</label>
+      <h3>When the copy starts</h3>
+      <label class="field-label" for="set-start">When a job starts and nothing else was running</label>
+      <select id="set-start">
+        <option value="notify">Show a notification</option>
+        <option value="open">Open Zcopier</option>
+        <option value="nothing">Do nothing</option>
+      </select>
       <h3>When the copy finishes</h3>
       <label class="field-label" for="set-finish">When all jobs are done</label>
       <select id="set-finish">
@@ -285,7 +292,8 @@
       <div class="body">
         <div class="top">
           <span class="kind"></span>
-          <span class="title"></span>
+          <span class="title" title="Double-click to rename"></span>
+          <button class="ib b-rename" data-icon="edit" title="Rename" aria-label="Rename"></button>
           <span class="lead"></span>
           <span class="chip"></span>
         </div>
