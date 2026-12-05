@@ -362,7 +362,7 @@ body.compact > main { display: none !important; }
 .chev { width: 14px; height: 14px; flex: none; position: relative; }
 .chev::before { content: ""; position: absolute; left: 3px; top: 2px; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform 0.15s; }
 [aria-expanded="false"] > .chev::before { transform: translate(-1px, 2px) rotate(-45deg); }
-.mini-queue ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.mini-queue ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow: auto; }
 /* Each job in its own box. */
 .mini-queue ol > li { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
 .mini-queue ol > li.failed { border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
@@ -373,7 +373,7 @@ body.compact > main { display: none !important; }
 .mq-toggle .st { color: var(--muted); font-size: 11.5px; flex: none; }
 .mini-queue li.failed .mq-toggle { color: var(--danger); background: var(--danger-soft); }
 .mini-queue li.failed .st { color: var(--danger); }
-.mq-files { list-style: none; margin: 0 0 4px; padding: 0 6px 0 26px; }
+.mq-files { list-style: none; margin: 0 0 4px; padding: 0 6px 0 26px; max-height: 176px; overflow: auto; }
 .mq-files li { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 1px 0; min-width: 0; min-height: 22px; }
 /* Arrows to move a waiting file: shown on hover or focus, so the list stays calm. */
 .mf-btn.ib { width: 22px; height: 20px; }
