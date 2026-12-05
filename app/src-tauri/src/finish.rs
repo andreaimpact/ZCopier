@@ -1,12 +1,12 @@
-//! What Zcopier does when the queue has finished its work: bring the window
-//! to the front, show a notification from the notification area icon, or
-//! nothing. When some files could not be transferred, "nothing" is not
-//! allowed, so a failure is never silent.
+//! What Zcopier does when a copy starts and when the queue has finished its
+//! work: bring the window to the front, show a notification from the
+//! notification area icon, or nothing. When some files could not be
+//! transferred, "nothing" is not allowed, so a failure is never silent.
 
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use zcopier_core::model::{JobStatus, QueueView};
+use zcopier_core::model::{JobKind, JobStatus, QueueView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -39,6 +39,8 @@ impl FinishAction {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     pub jobs: usize,
+    /// The job's name, when the copy was a single job.
+    pub name: Option<String>,
     /// Jobs with at least one file that could not be transferred.
     pub failed_jobs: usize,
     /// Files that could not be transferred.
@@ -82,6 +84,7 @@ impl Tracker {
                 continue;
             }
             report.jobs += 1;
+            report.name = (report.jobs == 1).then(|| j.title());
             report.files += j.files_done;
             report.bytes += j.bytes_done;
             if j.status == JobStatus::Failed {
@@ -93,6 +96,51 @@ impl Tracker {
             }
         }
         (report.jobs > 0 && !all_cancelled).then_some(report)
+    }
+}
+
+/// A copy that has just started: the jobs the queue is about to run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartReport {
+    pub jobs: usize,
+    /// The job's name, when the copy is a single job.
+    pub name: Option<String>,
+    /// Files and folders picked, summed over the jobs.
+    pub items: usize,
+    /// Destination folders, each once, in queue order.
+    pub dests: Vec<String>,
+    /// Every job is a move.
+    pub all_moves: bool,
+}
+
+/// Watches queue snapshots and tells when a copy starts: a job begins
+/// running while nothing was running or paused. Jobs that start together
+/// (or wait behind them) count as one copy; a job added to a queue that is
+/// already busy tells nothing.
+#[derive(Default)]
+pub struct StartTracker {
+    busy: bool,
+}
+
+impl StartTracker {
+    pub fn observe(&mut self, snap: &QueueView) -> Option<StartReport> {
+        let busy = snap.jobs.iter().any(|j| matches!(j.status, JobStatus::Running | JobStatus::Paused));
+        let started = busy && !self.busy;
+        self.busy = busy;
+        if !started {
+            return None;
+        }
+        let mut r = StartReport { all_moves: true, ..Default::default() };
+        for j in snap.jobs.iter().filter(|j| is_busy(j.status)) {
+            r.jobs += 1;
+            r.name = (r.jobs == 1).then(|| j.title());
+            r.items += j.sources.len();
+            if !r.dests.contains(&j.dest) {
+                r.dests.push(j.dest.clone());
+            }
+            r.all_moves &= j.kind == JobKind::Move;
+        }
+        Some(r)
     }
 }
 
@@ -134,14 +182,16 @@ pub fn notify(hwnd: isize, title: &str, text: &str, warning: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zcopier_core::model::{ConflictPolicy, FailureView, JobKind, JobView, Phase};
+    use zcopier_core::model::{ConflictPolicy, FailureView, JobView, Phase};
 
     fn job(id: u64, status: JobStatus) -> JobView {
         JobView {
             id,
+            name: String::new(),
+            default_name: String::new(),
             kind: JobKind::Copy,
-            sources: vec![],
-            dest: String::new(),
+            sources: vec![format!("C:\\src\\job{id}")],
+            dest: format!("D:\\dest{}", id % 2),
             conflict: ConflictPolicy::Ask,
             status,
             phase: Phase::Waiting,
@@ -215,6 +265,36 @@ mod tests {
         assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Queued)])), None);
         let r = t.observe(&snap(vec![job(1, JobStatus::Done)])).unwrap();
         assert_eq!(r.failed_jobs, 0);
+    }
+
+    #[test]
+    fn names_the_job_of_a_single_job_copy() {
+        let mut t = Tracker::default();
+        t.observe(&snap(vec![]));
+        let mut j = job(1, JobStatus::Done);
+        j.name = "Holiday photos".into();
+        assert_eq!(t.observe(&snap(vec![j.clone()])).unwrap().name.as_deref(), Some("Holiday photos"));
+        let r = t.observe(&snap(vec![j, job(2, JobStatus::Done), job(3, JobStatus::Done)])).unwrap();
+        assert_eq!((r.jobs, r.name), (2, None));
+    }
+
+    #[test]
+    fn start_is_told_once_per_copy() {
+        let mut t = StartTracker::default();
+        assert_eq!(t.observe(&snap(vec![])), None);
+        // Jobs added together: one report, with the ones waiting behind.
+        let r = t.observe(&snap(vec![job(1, JobStatus::Running), job(2, JobStatus::Queued), job(3, JobStatus::Held)])).unwrap();
+        assert_eq!((r.jobs, r.items, r.name.as_deref()), (2, 2, None));
+        assert_eq!(r.dests, vec!["D:\\dest1".to_string(), "D:\\dest0".to_string()]);
+        assert!(!r.all_moves);
+        // More jobs while busy, or a pause: nothing.
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Paused), job(2, JobStatus::Queued), job(4, JobStatus::Queued)])), None);
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Done), job(2, JobStatus::Running), job(4, JobStatus::Queued)])), None);
+        assert_eq!(t.observe(&snap(vec![job(1, JobStatus::Done), job(2, JobStatus::Done), job(4, JobStatus::Done)])), None);
+        // Held jobs do not start a copy; a new job does, named.
+        assert_eq!(t.observe(&snap(vec![job(3, JobStatus::Held), job(5, JobStatus::Queued)])), None);
+        let r = t.observe(&snap(vec![job(3, JobStatus::Held), job(5, JobStatus::Running)])).unwrap();
+        assert_eq!((r.jobs, r.name.as_deref()), (1, Some("job5")));
     }
 
     #[test]

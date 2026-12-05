@@ -502,3 +502,12 @@ body.compact .update-banner { margin: 8px 10px 0; font-size: 12.5px; }
 .progress.thick { height: 14px; border-radius: 7px; }
 .qpanel .progress.thick { height: 16px; }
 .progress.thick .fill { border-radius: 7px; }
+
+/* Renaming a job in the queue: the name becomes a text field. */
+.rename-input { flex: 1; min-width: 60px; font: inherit; font-weight: 600; color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 6px; outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.top .b-rename { width: 22px; height: 22px; color: var(--muted); opacity: 0; transition: opacity 0.12s; }
+.job:hover .b-rename, .job:focus-within .b-rename, .top .b-rename:focus-visible { opacity: 1; }
+.mq-job .b-rename { color: var(--muted); opacity: 0; transition: opacity 0.12s; }
+.mq-job:hover .b-rename, .mq-job:focus-within .b-rename { opacity: 1; }
+.title[hidden], .mini-job-title[hidden], .mq-toggle[hidden] { display: none; }
+.title, .mini-job-title { cursor: text; }

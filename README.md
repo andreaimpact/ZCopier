@@ -39,6 +39,11 @@ or the choice in ⚙ Settings → Language. The File Explorer entries follow the
   top of the queue". Each preset has an action (copy or move), a destination folder and a position
   in the queue (no queue, end, top). Presets appear
   at the top of the **Zcopier** submenu in File Explorer, in the order of the settings.
+- **Rename a job** in the queue: double-click its name (or the pencil next to it), type, Enter.
+  The name is only a label; leave it empty to get the default name back. Jobs started from a preset
+  are named after the preset.
+- **When the copy starts** (⚙ Settings): open Zcopier, show a notification (default) or do nothing.
+  Jobs that start together give one notification; jobs added while a copy is running give none.
 - **When the copy finishes** (⚙ Settings): open Zcopier, show a notification or do nothing;
   when some files could not be transferred it always opens Zcopier or shows a notification.
 - **Updates**: at startup (option, on by default) and from ⚙ Settings → **Check for updates**,

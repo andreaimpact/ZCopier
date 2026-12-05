@@ -77,9 +77,56 @@ function baseName(p) {
 }
 
 function jobTitle(job) {
+  // A name the user gave it in the queue, else a preset's.
+  if (job.name) return job.name;
+  if (job.defaultName) return job.defaultName;
   const first = baseName(job.sources[0] || "");
   const more = job.sources.length - 1;
   return more > 0 ? t("{first} and {n} more", { first, n: more }) : first;
+}
+
+// ------------------------------------------------------------ renaming a job
+
+// The job being renamed: its text field and the element it stands in for.
+let renaming = null;
+
+/// Turns a job's name into a text field: Enter keeps the new name, Esc goes
+/// back, an empty field puts back the default name. `hide` is the element
+/// the field replaces.
+function startRename(job, hide) {
+  if (renaming) finishRename(renaming.id === job.id);
+  const shown = jobTitle(job);
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "rename-input";
+  input.value = shown;
+  input.maxLength = 120;
+  input.placeholder = jobTitle({ ...job, name: "" });
+  input.setAttribute("aria-label", t("Job name"));
+  input.title = t("Enter to keep, Esc to go back. Leave it empty for the default name.");
+  hide.hidden = true;
+  hide.after(input);
+  renaming = { id: job.id, input, hide, shown };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finishRename(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finishRename(false); }
+  });
+  input.addEventListener("blur", () => { if (renaming?.input === input) finishRename(true); });
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("dblclick", (e) => e.stopPropagation());
+  input.focus();
+  input.select();
+}
+
+function finishRename(save) {
+  const r = renaming;
+  if (!r) return;
+  renaming = null;
+  const name = r.input.value.trim();
+  r.input.remove();
+  r.hide.hidden = false;
+  if (save && name !== r.shown) invoke("rename_job", { id: r.id, name }).then(refresh);
+  else render();
 }
 
 function fillConflictSelect(sel, value) {
@@ -439,6 +486,7 @@ function renderMini() {
     setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? t("Resume") : t("Pause"));
     pb.onclick = () => invoke("job_action", { id: j.id, action: j.status === "paused" ? "resume" : "pause" }).then(refresh);
     $("#mini-job-cancel").onclick = () => confirmCancel(j, "cancel");
+    $("#mini-job-title").ondblclick = () => startRename(j, $("#mini-job-title"));
   }
 
   // The queue: every unfinished job (the current one first), then the failed
@@ -469,8 +517,9 @@ function renderMini() {
   list.hidden = !miniOpen.list || shown.length === 0;
 
   const isOpen = (j) => miniOpen.jobs.has(j.id) ? miniOpen.jobs.get(j.id) : j === current;
-  const key = JSON.stringify(shown.map((j) => [j.id, j.status, j.question ? 1 : 0, isOpen(j), j.filesWaiting, (j.pendingFiles || []).slice(0, MINI_FILES).map((f) => f.index).join(), isOpen(j) ? j.current : "", j.failureCount]));
-  if (list.dataset.key !== key) {
+  const key = JSON.stringify(shown.map((j) => [j.id, jobTitle(j), j.status, j.question ? 1 : 0, isOpen(j), j.filesWaiting, (j.pendingFiles || []).slice(0, MINI_FILES).map((f) => f.index).join(), isOpen(j) ? j.current : "", j.failureCount]));
+  // Not while a name is being typed in the list.
+  if (list.dataset.key !== key && !(renaming && list.contains(renaming.input))) {
     list.dataset.key = key;
     const waiting = shown.filter((j) => j.status !== "failed" && j !== current);
     list.replaceChildren(...shown.map((j) => miniJobItem(j, j === current, isOpen(j), waiting.indexOf(j), waiting.length)));
@@ -506,7 +555,16 @@ function miniJobItem(j, isCurrent, open, index, count) {
   toggle.type = "button";
   toggle.className = "mq-toggle";
   toggle.setAttribute("aria-expanded", String(open));
-  toggle.onclick = () => {
+  toggle.onclick = (e) => {
+    // A double-click on the name renames the job: undo what the first click
+    // did (open or close it), then edit the name in the rebuilt row.
+    if (e.detail >= 2 && e.target.closest(".t")) {
+      miniOpen.jobs.set(j.id, !open);
+      renderMini();
+      const again = $("#mini-list").querySelector(`li[data-id="${j.id}"] .mq-toggle`);
+      if (again) startRename(j, again);
+      return;
+    }
     miniOpen.jobs.set(j.id, !open);
     renderMini();
   };
@@ -529,6 +587,7 @@ function miniJobItem(j, isCurrent, open, index, count) {
   else st.textContent = `${STATUS_LABEL[j.status]} · ${j.sources.length === 1 ? t("1 item") : t("{n} items", { n: j.sources.length })}`;
   toggle.append(chev, k, tx, st);
   row.append(toggle);
+  row.append(miniButton("edit", t("Rename"), () => startRename(j, toggle), "b-rename"));
 
   const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
   if (j.status === "failed") {
@@ -618,6 +677,8 @@ function createRow(id) {
   el.querySelector(".b-remove").onclick = () => confirmCancel(job(), "remove");
   el.querySelector(".b-retry").onclick = act("retry");
   el.querySelector(".b-open").onclick = () => invoke("open_folder", { path: el.querySelector(".dest").textContent });
+  el.querySelector(".b-rename").onclick = () => startRename(job(), el.querySelector(".title"));
+  el.querySelector(".title").ondblclick = () => startRename(job(), el.querySelector(".title"));
   el.querySelector(".b-up").onclick = () => moveBy(id, -1);
   el.querySelector(".b-down").onclick = () => moveBy(id, +1);
   el.querySelector(".dest").onclick = (e) => {
@@ -682,7 +743,7 @@ function updateRow(el, job, index) {
   el.querySelector(".kind").classList.toggle("move", job.kind === "move");
   const title = el.querySelector(".title");
   title.textContent = jobTitle(job);
-  title.title = job.sources.join("\n");
+  title.title = `${job.sources.join("\n")}\n\n${t("Double-click to rename")}`;
   const chip = el.querySelector(".chip");
   chip.className = `chip ${s}`;
   if (job.question) chip.className = "chip asking";
@@ -1084,6 +1145,7 @@ async function openSettings() {
   $("#set-theme").value = s.theme || "auto";
   $("#set-graph").checked = s.speedGraph !== false;
   $("#set-queue-bar").value = s.queueBar === "bar" ? "bar" : "graph";
+  $("#set-start").value = s.onStart || "notify";
   $("#set-finish").value = s.onFinish || "notify";
   $("#set-finish-errors").value = s.onFinishErrors === "notify" ? "notify" : "open";
   showUpdateStatus();
@@ -1110,6 +1172,7 @@ async function saveSettings(e) {
       theme: $("#set-theme").value,
       speedGraph: $("#set-graph").checked,
       queueBar: $("#set-queue-bar").value,
+      onStart: $("#set-start").value,
       onFinish: $("#set-finish").value,
       onFinishErrors: $("#set-finish-errors").value,
     });
@@ -1521,6 +1584,8 @@ function fakeQueue() {
   }
   fakeSim.at = performance.now();
   const q = fakeQueueStatic();
+  for (const job of q.jobs) job.name = fakeSim.names?.[job.id] || "";
+  q.jobs[1].defaultName = "Move to 2026"; // started from a preset
   const j = q.jobs[0];
   j.bytesDone = q.bytesDone = fakeSim.done;
   j.bytesPerSec = q.bytesPerSec = fakeSim.speed;
@@ -1553,6 +1618,10 @@ function fakeInvoke(cmd, args) {
     if (at >= 0 && to >= 0 && to < o.length) [o[at], o[to]] = [o[to], o[at]];
     return Promise.resolve(true);
   }
+  if (cmd === "rename_job") {
+    (fakeSimState().names ||= {})[args.id] = args.name;
+    return Promise.resolve(true);
+  }
   return fakeInvokeRest(cmd);
 }
 
@@ -1569,7 +1638,7 @@ function fakeQueueStatic() {
 
 function fakeInvokeRest(cmd) {
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, onFinish: "notify", onFinishErrors: "open", presets: [
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, onStart: "notify", onFinish: "notify", onFinishErrors: "open", presets: [
     { name: "Copy to Backup", kind: "copy", dest: "E:\\Backup", position: "now", visible: true },
     { name: "Move to 2026", kind: "move", dest: "D:\\Archive\\2026", position: "end", visible: true },
     { name: "Move to NAS photos", kind: "move", dest: "\\\\NAS\\photos\\Trips", position: "top", visible: true },
