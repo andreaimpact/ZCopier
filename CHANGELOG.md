@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
 - Changed: in the compact view the top bar shows the whole queue and the bottom bar the file being copied; the job's progress stays as text.
 - Added: the queue lists the files still waiting in each running job (the next 100), and the items picked for jobs that haven't started; in the full view under "N files waiting", in the compact view by opening a job, each job in its own box.
 - Added: arrows next to each waiting file move it up or down; the engine now takes files in the queue's order, so a file moved up is copied sooner.
