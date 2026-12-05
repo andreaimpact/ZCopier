@@ -163,6 +163,8 @@ mod tests {
             },
             failure_count: if status == JobStatus::Failed { 1 } else { 0 },
             question: None,
+            pending_files: vec![],
+            files_waiting: 0,
         }
     }
 

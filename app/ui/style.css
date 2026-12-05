@@ -306,12 +306,10 @@ button.link { border-color: transparent; background: transparent; padding-inline
 button.link:hover { border-color: transparent; text-decoration-thickness: 2px; }
 
 /* A move deletes the originals: its label wears the warning tone. */
-.kind.move, .mini-queue li .k.move { color: var(--warn); }
+.kind.move { color: var(--warn); }
 
 /* Failed jobs are never summed up as "finished". */
 .has-errors { color: var(--danger) !important; font-weight: 600; }
-.mini-queue li.failed { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: var(--danger-soft); }
-.mini-queue li.failed .st { color: var(--danger); }
 
 /* ------------------------------------------------------------ compact view */
 .small-inline { font-size: 12.5px; }
@@ -332,13 +330,68 @@ body.compact > main { display: none !important; }
 .mini-pct { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mini-progress { height: 7px; margin: 4px 0 3px; flex: none; }
 .mini-meta { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#mini-job.paused .fill, #mini-total.paused .fill { background: var(--warn); }
-.mini-queue summary { cursor: pointer; font-size: 12.5px; color: var(--muted); padding: 2px 2px; user-select: none; }
-.mini-queue ol { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow: auto; }
-.mini-queue li { display: flex; align-items: center; gap: 6px; font-size: 12.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 4px 3px 8px; min-width: 0; }
-.mini-queue li .k { color: var(--accent); font-weight: 600; font-size: 11.5px; text-transform: uppercase; flex: none; }
-.mini-queue li .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-queue li .st { color: var(--muted); font-size: 11.5px; flex: none; }
+.mini-bar { display: flex; align-items: center; gap: 6px; }
+.mini-bar[hidden], .mini-line[hidden], .mini-meta[hidden] { display: none; }
+.mini-lbl { width: 34px; flex: none; font-size: 11.5px; color: var(--muted); }
+.mini-bar .mini-progress { flex: 1; margin: 3px 0; }
+.mini-bar .mini-pct { width: 40px; text-align: right; flex: none; }
+.mini-progress.thin { height: 5px; }
+.mini-lead { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mini-lead:empty { display: none; }
+#mini-now { display: flex; flex-direction: column; gap: 3px; }
+#mini-now.paused .fill { background: var(--warn); }
+#mini-file .fill { opacity: 0.75; transition: none; }
+#mini-file.scanning .fill { width: 30% !important; animation: scan 1.2s ease-in-out infinite alternate; }
+.mini .k { color: var(--accent); font-weight: 600; font-size: 11.5px; text-transform: uppercase; flex: none; }
+.mini .k.move { color: var(--warn); }
+
+/* The compact queue: a header that opens and closes the list, then one row per
+   job; a job opens on its files. Buttons, not <details>, so a re-render never
+   undoes a click. */
+.mini-queue { padding: 2px; }
+.mini-queue[hidden] { display: none; }
+.mq-head, .mq-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
+  border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12.5px;
+  padding: 5px 6px; border-radius: 6px; cursor: pointer; text-align: left;
+}
+.mq-head:hover, .mq-toggle:hover { background: var(--track); }
+.mq-head b { font-weight: 600; flex: none; }
+.mq-sum { color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chev { width: 14px; height: 14px; flex: none; position: relative; }
+.chev::before { content: ""; position: absolute; left: 3px; top: 2px; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); transition: transform 0.15s; }
+[aria-expanded="false"] > .chev::before { transform: translate(-1px, 2px) rotate(-45deg); }
+.mini-queue ol { list-style: none; margin: 0; padding: 0 0 2px; display: flex; flex-direction: column; gap: 1px; max-height: 300px; overflow: auto; }
+.mini-queue ol[hidden] { display: none; }
+.mq-job { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.mq-toggle { flex: 1; padding: 4px 6px; }
+.mq-toggle .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mq-toggle .st { color: var(--muted); font-size: 11.5px; flex: none; }
+.mini-queue li.failed .mq-toggle { color: var(--danger); background: var(--danger-soft); }
+.mini-queue li.failed .st { color: var(--danger); }
+.mq-files { list-style: none; margin: 0 0 4px; padding: 0 6px 0 26px; }
+.mq-files li { display: flex; gap: 8px; font-size: 12px; padding: 1px 0; min-width: 0; }
+.mf-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mf-size { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mq-files .mf-now { color: var(--accent); font-weight: 600; }
+.mq-files .mf-now .mf-size { color: var(--accent); }
+.mq-files .mf-more .mf-name { color: var(--muted); font-size: 11.5px; white-space: normal; }
+.mq-files .mf-err { color: var(--danger); }
+
+/* Full view: the files still waiting in a job. */
+.pending { margin-top: 6px; font-size: 12.5px; }
+.pending summary { color: var(--accent); cursor: pointer; width: fit-content; }
+.pending-box { margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; max-height: 240px; overflow: auto; }
+.pending-head, .pending ol li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 72px; gap: 10px; padding: 2px 8px; }
+.pending-head { font-size: 11.5px; color: var(--muted); }
+.pending.items .pending-head { display: none; }
+.pending ol { list-style: none; margin: 0; padding: 0; }
+.pending ol li { font-size: 12px; border-radius: 5px; }
+.pending ol li:nth-child(odd) { background: var(--bg); }
+.pf-name, .pf-dir { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-dir, .pf-size { color: var(--muted); }
+.pf-size { text-align: right; font-variant-numeric: tabular-nums; }
+.pending-more { margin: 4px 8px 2px; font-size: 11.5px; }
 
 /* icon buttons */
 .ib { width: 26px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-color: transparent; background: transparent; border-radius: 6px; flex: none; }
@@ -431,5 +484,5 @@ body.compact .update-banner { margin: 8px 10px 0; font-size: 12.5px; }
 [data-theme] .progress.graph .fill { background: var(--accent-soft); border-radius: 0; transition: none; box-shadow: inset 0 -2px 0 var(--accent); }
 [data-theme] .job.paused .progress.graph .fill,
 [data-theme] .qpanel.paused .progress.graph .fill,
-[data-theme] #mini-job.paused .progress.graph .fill { background: var(--warn-soft); box-shadow: inset 0 -2px 0 var(--warn); }
-[data-theme] #mini-job:not(.paused) .progress.graph .fill { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+[data-theme] #mini-now.paused .progress.graph .fill { background: var(--warn-soft); box-shadow: inset 0 -2px 0 var(--warn); }
+[data-theme] #mini-now:not(.paused) .progress.graph .fill { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
