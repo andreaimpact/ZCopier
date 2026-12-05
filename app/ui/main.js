@@ -169,7 +169,7 @@ function renderQueuePanel(busy) {
   panel.classList.toggle("paused", !!q.paused);
   const p = busy ? (q.overall || 0) * 100 : 100;
   $("#overall-fill").style.width = `${p.toFixed(1)}%`;
-  drawGraph($("#overall-fill").parentElement, "queue", q.bytesDone, q.totalBytes, !!q.paused);
+  drawQueueBar($("#overall-fill"), !!q.paused);
   const failed = q.jobs.some((j) => j.status === "failed");
   $("#q-pct").textContent = busy ? fmtPct(p) : failed ? t("With errors") : t("Complete");
   $("#q-pct").classList.toggle("has-errors", !busy && failed);
@@ -192,6 +192,18 @@ const histories = new Map(); // job id, or "queue" -> history
 
 function graphOn() {
   return settingsCache.speedGraph !== false;
+}
+
+/// The whole-queue bar: speed graph, or a plain thick bar (Settings).
+function queueGraphOn() {
+  return graphOn() && settingsCache.queueBar !== "bar";
+}
+
+/// Draws the whole-queue bar the way Settings asks.
+function drawQueueBar(fill, paused) {
+  const bar = fill.parentElement;
+  bar.classList.toggle("thick", !queueGraphOn());
+  drawGraph(bar, queueGraphOn() ? "queue" : null, queue.bytesDone, queue.totalBytes, paused);
 }
 
 function graphSample(key, done, total, speed) {
@@ -239,7 +251,7 @@ function sampleSpeeds(busy) {
 
 /// Turns a .progress bar into a graph (or back) and draws the history in it.
 function drawGraph(bar, key, done, total, paused) {
-  const h = graphOn() && total > 0 ? histories.get(key) : null;
+  const h = graphOn() && key != null && total > 0 ? histories.get(key) : null;
   bar.classList.toggle("graph", !!h);
   let canvas = bar.querySelector("canvas");
   if (!h) {
@@ -388,7 +400,7 @@ function renderMini() {
   const total = busy ? (q.overall || 0) * 100 : q.elapsedSecs != null ? 100 : 0;
   $("#mini-now").classList.toggle("paused", !!q.paused || current?.status === "paused");
   $("#mini-total-fill").style.width = `${total.toFixed(1)}%`;
-  drawGraph($("#mini-total-fill").parentElement, "queue", q.bytesDone, q.totalBytes, !!q.paused);
+  drawQueueBar($("#mini-total-fill"), !!q.paused);
   $("#mini-total-pct").textContent = busy ? fmtPct(total) : q.elapsedSecs != null ? (failedJobs.length ? t("With errors") : t("Complete")) : "";
   $("#mini-total-pct").classList.toggle("has-errors", !busy && failedJobs.length > 0);
   const tm = [];
@@ -457,7 +469,7 @@ function renderMini() {
   list.hidden = !miniOpen.list || shown.length === 0;
 
   const isOpen = (j) => miniOpen.jobs.has(j.id) ? miniOpen.jobs.get(j.id) : j === current;
-  const key = JSON.stringify(shown.map((j) => [j.id, j.status, j.question ? 1 : 0, isOpen(j), j.filesWaiting, j.pendingFiles?.[0]?.path, isOpen(j) ? j.current : "", j.failureCount]));
+  const key = JSON.stringify(shown.map((j) => [j.id, j.status, j.question ? 1 : 0, isOpen(j), j.filesWaiting, (j.pendingFiles || []).slice(0, MINI_FILES).map((f) => f.index).join(), isOpen(j) ? j.current : "", j.failureCount]));
   if (list.dataset.key !== key) {
     list.dataset.key = key;
     const waiting = shown.filter((j) => j.status !== "failed" && j !== current);
@@ -469,6 +481,16 @@ function renderMini() {
     if (live) live.textContent = current.phase === "copying" ? t("copying {pct}", { pct: fmtPct(pct(current.currentBytes, current.currentSize)) }) : "";
   }
   fitWindow();
+}
+
+/// Up and down buttons that move a waiting file in its job's order.
+function fileArrows(job, f, n, count) {
+  const move = (delta) => () => invoke("move_file", { id: job.id, file: f.index, delta }).then(refresh);
+  const up = miniButton("up", t("Copy sooner"), move(-1), "mf-btn");
+  up.disabled = n === 0;
+  const down = miniButton("down", t("Copy later"), move(1), "mf-btn");
+  down.disabled = n === count - 1;
+  return [up, down];
 }
 
 /// How many waiting files a job shows in the compact list.
@@ -527,7 +549,7 @@ function miniJobItem(j, isCurrent, open, index, count) {
 
   const files = document.createElement("ul");
   files.className = "mq-files";
-  const fileLine = (name, title, size, cls = "") => {
+  const fileLine = (name, title, size, cls = "", arrows = null) => {
     const f = document.createElement("li");
     if (cls) f.className = cls;
     const n = document.createElement("span");
@@ -538,13 +560,15 @@ function miniJobItem(j, isCurrent, open, index, count) {
     sz.className = "mf-size";
     sz.textContent = size;
     f.append(n, sz);
+    if (arrows) f.append(...arrows);
     return f;
   };
+  const shownFiles = (j.pendingFiles || []).slice(0, MINI_FILES);
   if (j.status === "failed") {
     for (const f of j.failures.slice(0, MINI_FILES)) files.append(fileLine(baseName(f.path), `${f.path}: ${f.error}`, "", "mf-err"));
   } else if (j.filesWaiting || ((j.status === "running" || j.status === "paused") && j.current)) {
     if (j.current && j.phase === "copying") files.append(fileLine(baseName(j.current), j.current, "", "mf-now"));
-    for (const f of (j.pendingFiles || []).slice(0, MINI_FILES)) files.append(fileLine(baseName(f.path), f.path, fmtBytes(f.size)));
+    shownFiles.forEach((f, n) => files.append(fileLine(baseName(f.path), f.path, fmtBytes(f.size), "", fileArrows(j, f, n, j.filesWaiting))));
     const more = (j.filesWaiting || 0) - Math.min(MINI_FILES, (j.pendingFiles || []).length);
     if (more > 0) files.append(fileLine(more === 1 ? t("… and 1 more file") : t("… and {n} more files", { n: more.toLocaleString(LOCALE) }), "", "", "mf-more"));
   } else {
@@ -705,13 +729,13 @@ function updateRow(el, job, index) {
     pend.querySelector("summary").textContent = notStarted
       ? t("{n} items picked", { n: job.sources.length })
       : job.filesWaiting === 1 ? t("1 file waiting") : t("{n} files waiting", { n: job.filesWaiting.toLocaleString(LOCALE) });
-    const key = notStarted ? `s${job.sources.length}` : `${job.filesWaiting}|${files[0]?.path}`;
+    const key = notStarted ? `s${job.sources.length}` : `${job.filesWaiting}|${files.map((f) => f.index).join()}`;
     if (pend.dataset.key !== key && (pend.open || pend.dataset.key == null)) {
       pend.dataset.key = key;
       const rowsOf = notStarted
-        ? job.sources.map((p) => [baseName(p), dirName(p), ""])
-        : files.map((f) => [baseName(f.path), dirName(f.path), fmtBytes(f.size)]);
-      pend.querySelector("ol").replaceChildren(...rowsOf.map(([name, dir, size]) => {
+        ? job.sources.map((p) => [baseName(p), dirName(p), "", null])
+        : files.map((f) => [baseName(f.path), dirName(f.path), fmtBytes(f.size), f]);
+      pend.querySelector("ol").replaceChildren(...rowsOf.map(([name, dir, size, f], n) => {
         const li = document.createElement("li");
         for (const [cls, text] of [["pf-name", name], ["pf-dir", dir], ["pf-size", size]]) {
           const sp = document.createElement("span");
@@ -720,6 +744,10 @@ function updateRow(el, job, index) {
           sp.title = text;
           li.append(sp);
         }
+        const btns = document.createElement("span");
+        btns.className = "pf-btns";
+        if (f) btns.append(...fileArrows(job, f, n, job.filesWaiting));
+        li.append(btns);
         return li;
       }));
       const more = notStarted ? 0 : job.filesWaiting - files.length;
@@ -1055,6 +1083,7 @@ async function openSettings() {
   $("#set-language").value = s.language || "auto";
   $("#set-theme").value = s.theme || "auto";
   $("#set-graph").checked = s.speedGraph !== false;
+  $("#set-queue-bar").value = s.queueBar === "bar" ? "bar" : "graph";
   $("#set-finish").value = s.onFinish || "notify";
   $("#set-finish-errors").value = s.onFinishErrors === "notify" ? "notify" : "open";
   showUpdateStatus();
@@ -1080,6 +1109,7 @@ async function saveSettings(e) {
       language: $("#set-language").value,
       theme: $("#set-theme").value,
       speedGraph: $("#set-graph").checked,
+      queueBar: $("#set-queue-bar").value,
       onFinish: $("#set-finish").value,
       onFinishErrors: $("#set-finish-errors").value,
     });
@@ -1098,7 +1128,7 @@ $("#set-start-compact").onchange = saveSettings;
 $("#set-updates").onchange = saveSettings;
 $("#set-finish").onchange = saveSettings;
 $("#set-finish-errors").onchange = saveSettings;
-$("#set-graph").onchange = (e) => {
+$("#set-queue-bar").onchange = $("#set-graph").onchange = (e) => {
   saveSettings(e);
   render();
 };
@@ -1501,19 +1531,28 @@ function fakeQueue() {
   const started = Math.min(1840, Math.floor(fakeSim.done / 3.9e6));
   j.filesDone = started;
   j.filesWaiting = 1840 - started - 1;
-  j.pendingFiles = Array.from({ length: Math.min(100, j.filesWaiting) }, (_, i) => {
-    const n = started + i + 1;
-    return n % 9 === 0
+  // The preview keeps its own file order so the arrows can be tried.
+  const order = (fakeSim.order ||= Array.from({ length: 1840 }, (_, i) => i)).filter((n) => n > started);
+  j.pendingFiles = order.slice(0, 100).map((n) => {
+    const file = (o) => ({ index: n, ...o });
+    return file(
+n % 9 === 0
       ? { path: `C:\\Foto\\Vacanze 2026\\Video\\VID_${String(400 + n).padStart(4, "0")}.MP4`, size: 1.2e9 }
-      : { path: `C:\\Foto\\Vacanze 2026\\IMG_${String(1441 + n).padStart(4, "0")}.CR3`, size: 45e6 + (n % 7) * 1.3e6 };
+      : { path: `C:\\Foto\\Vacanze 2026\\IMG_${String(1441 + n).padStart(4, "0")}.CR3`, size: 45e6 + (n % 7) * 1.3e6 });
   });
   j.current = `C:\\Foto\\Vacanze 2026\\IMG_${String(1441 + started).padStart(4, "0")}.CR3`;
   j.currentBytes = (fakeSim.done % 3.9e6) / 3.9e6 * 48e6;
   return q;
 }
 
-function fakeInvoke(cmd) {
+function fakeInvoke(cmd, args) {
   if (cmd === "get_queue") return Promise.resolve(fakeQueue());
+  if (cmd === "move_file") {
+    const o = fakeSimState().order || [];
+    const at = o.indexOf(args.file), to = at + args.delta;
+    if (at >= 0 && to >= 0 && to < o.length) [o[at], o[to]] = [o[to], o[at]];
+    return Promise.resolve(true);
+  }
   return fakeInvokeRest(cmd);
 }
 

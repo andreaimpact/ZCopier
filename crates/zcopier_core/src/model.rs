@@ -299,17 +299,22 @@ pub struct LiveProgress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingFileView {
+    /// The file's number in the job, to move it with [`FilePlan::move_file`].
+    pub index: usize,
     pub path: String,
     pub size: u64,
 }
 
-/// The files a job will transfer, in the order the engine takes them, and
-/// which ones it has started. Lets the queue show the files still waiting.
+/// The files a job will transfer and the order it takes them in. The engine
+/// asks for the next file with [`FilePlan::take`]; the user can move a waiting
+/// file up or down, which changes what is copied next.
 #[derive(Debug, Default)]
 pub struct FilePlan {
     files: Vec<(PathBuf, u64)>,
     started: Vec<AtomicBool>,
-    /// No file before this index is still waiting.
+    /// File numbers in the order they are taken.
+    order: Mutex<Vec<usize>>,
+    /// No file before this place in `order` is still waiting.
     first: AtomicUsize,
     waiting: AtomicUsize,
 }
@@ -320,24 +325,59 @@ impl FilePlan {
         FilePlan {
             started: (0..n).map(|_| AtomicBool::new(false)).collect(),
             files,
+            order: Mutex::new((0..n).collect()),
             first: AtomicUsize::new(0),
             waiting: AtomicUsize::new(n),
         }
     }
 
-    /// Marks file `i` (its index in the plan) as taken by the engine.
-    pub fn start(&self, i: usize) {
-        let Some(flag) = self.started.get(i) else { return };
-        if flag.swap(true, Ordering::Relaxed) {
-            return;
-        }
+    fn order(&self) -> std::sync::MutexGuard<'_, Vec<usize>> {
+        self.order.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes the first waiting file, in queue order, that `fits` accepts, and
+    /// marks it started. `None` when no waiting file fits.
+    pub fn take(&self, mut fits: impl FnMut(usize) -> bool) -> Option<usize> {
+        let order = self.order();
+        let from = self.first.load(Ordering::Relaxed).min(order.len());
+        let pos = (from..order.len()).find(|&p| !self.started[order[p]].load(Ordering::Relaxed) && fits(order[p]))?;
+        let i = order[pos];
+        self.started[i].store(true, Ordering::Relaxed);
         self.waiting.fetch_sub(1, Ordering::Relaxed);
-        let mut f = self.first.load(Ordering::Relaxed);
-        while f < self.started.len() && self.started[f].load(Ordering::Relaxed) {
-            match self.first.compare_exchange(f, f + 1, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => f += 1,
-                Err(now) => f = now,
+        let mut f = from;
+        while f < order.len() && self.started[order[f]].load(Ordering::Relaxed) {
+            f += 1;
+        }
+        self.first.store(f, Ordering::Relaxed);
+        Some(i)
+    }
+
+    /// Marks file `i` started without taking it from the order (it is already
+    /// being handled elsewhere).
+    pub fn start(&self, i: usize) {
+        let _ = self.take(|j| j == i);
+    }
+
+    /// Moves waiting file `i` one place up (`delta` < 0) or down among the
+    /// waiting files. False if it isn't waiting or is already at that end.
+    pub fn move_file(&self, i: usize, delta: isize) -> bool {
+        let mut order = self.order();
+        if delta == 0 || self.started.get(i).map_or(true, |s| s.load(Ordering::Relaxed)) {
+            return false;
+        }
+        let Some(pos) = order.iter().position(|&j| j == i) else { return false };
+        let waiting = |p: &usize| !self.started[order[*p]].load(Ordering::Relaxed);
+        let other = if delta < 0 {
+            (0..pos).rev().find(waiting)
+        } else {
+            (pos + 1..order.len()).find(waiting)
+        };
+        match other {
+            Some(o) => {
+                order.swap(pos, o);
+                true
             }
+            None => false,
         }
     }
 
@@ -346,15 +386,15 @@ impl FilePlan {
         self.waiting.load(Ordering::Relaxed)
     }
 
-    /// The next `limit` files that have not started, in order.
+    /// The next `limit` files that have not started, in queue order.
     pub fn next(&self, limit: usize) -> Vec<PendingFileView> {
-        let from = self.first.load(Ordering::Relaxed);
-        self.files[from.min(self.files.len())..]
+        let order = self.order();
+        let from = self.first.load(Ordering::Relaxed).min(order.len());
+        order[from..]
             .iter()
-            .zip(&self.started[from.min(self.started.len())..])
-            .filter(|(_, s)| !s.load(Ordering::Relaxed))
+            .filter(|&&i| !self.started[i].load(Ordering::Relaxed))
             .take(limit)
-            .map(|((p, size), _)| PendingFileView { path: display_path(p), size: *size })
+            .map(|&i| PendingFileView { index: i, path: display_path(&self.files[i].0), size: self.files[i].1 })
             .collect()
     }
 }
@@ -525,11 +565,14 @@ mod tests {
         let next: Vec<String> = plan.next(10).into_iter().map(|f| f.path).collect();
         assert_eq!(next, ["f1", "f3", "f4"]);
         assert_eq!(plan.next(1)[0].size, 1);
-        plan.start(1);
-        plan.start(3);
-        plan.start(4);
+        assert_eq!(plan.next(1)[0].index, 1);
+        assert_eq!(plan.take(|_| true), Some(1));
+        assert_eq!(plan.take(|i| i == 4), Some(4));
+        assert_eq!(plan.take(|i| i == 4), None);
+        assert_eq!(plan.take(|_| true), Some(3));
         assert_eq!(plan.waiting(), 0);
         assert!(plan.next(10).is_empty());
+        assert_eq!(plan.take(|_| true), None);
 
         let live = LiveProgress::new();
         live.set_plan(Some(FilePlan::new(vec![(PathBuf::from("a"), 1)])));
@@ -537,6 +580,24 @@ mod tests {
         assert_eq!(live.plan().unwrap().waiting(), 0);
         live.reset();
         assert!(live.plan().is_none());
+    }
+
+    #[test]
+    fn moving_a_file_changes_what_is_taken_next() {
+        let plan = FilePlan::new((0..5).map(|i| (PathBuf::from(format!("f{i}")), 0)).collect());
+        assert_eq!(plan.take(|_| true), Some(0));
+        assert!(!plan.move_file(0, 1), "a started file stays put");
+        assert!(!plan.move_file(1, -1), "already first of the waiting ones");
+        assert!(plan.move_file(3, -1));
+        assert!(plan.move_file(3, -1));
+        assert!(!plan.move_file(3, -1));
+        assert!(plan.move_file(1, 1));
+        let next: Vec<usize> = plan.next(10).into_iter().map(|f| f.index).collect();
+        assert_eq!(next, [3, 2, 1, 4]);
+        assert!(!plan.move_file(4, 1));
+        assert_eq!(plan.take(|_| true), Some(3));
+        assert_eq!(plan.take(|i| i != 2), Some(1));
+        assert_eq!(plan.take(|_| true), Some(2));
     }
 
     #[test]
