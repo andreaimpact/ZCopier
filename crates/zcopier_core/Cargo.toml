@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+zcopier_protocol = { path = "../zcopier_protocol", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]

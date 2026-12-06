@@ -10,6 +10,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 zcopier_core = { path = "../../crates/zcopier_core" }
+zcopier_protocol = { path = "../../crates/zcopier_protocol" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"

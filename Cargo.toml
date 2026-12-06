@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/zcopier_protocol",
     "crates/zcopier_core",
     "crates/zcopier_shell",
     "app/src-tauri",

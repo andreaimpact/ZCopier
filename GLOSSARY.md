@@ -45,7 +45,8 @@ the preset's name, else its first source and how many more ("photos and 3
 more"). The *default title* is what clearing the user's name gives back.
 
 **Preset**: a saved destination with a kind (copy or move) and a position,
-shown in File Explorer's menu.
+shown in File Explorer's menu. The menu sees a *menu preset*: the line the app
+writes to the registry for each visible preset.
 
 **Position**: where a new job enters the queue. *End*, *Top* (runs next) or *Now*
 (starts even if no slot is free).
@@ -55,6 +56,11 @@ The choices are Ask, Keep both, Skip, Replace or Replace if newer.
 
 **Job file**: the small text file (`.zcj`) through which the shell extension hands a job to
 the app.
+
+**Protocol**: everything the app and the shell extension tell each other. It covers
+the settings under `HKCU\Software\Zcopier` (Language, Presets, DefaultHandler),
+the menu preset line, the job file and the language rule. It is defined once, in
+`zcopier_protocol`, and both sides use it.
 
 **Finish action**: what happens when the copy starts or finishes: open
 Zcopier, show a notification, or nothing.

@@ -94,9 +94,10 @@ zcopier.exe --job <file.zcj>
 ## Repository layout
 
 ```text
-crates/zcopier_core   copy engine (on top of BetterCopy), job queue, job file format
-crates/zcopier_shell  COM DLL for File Explorer (IShellExtInit + IContextMenu)
-app/                  Tauri 2 app: queue window (app/ui) and backend (app/src-tauri)
+crates/zcopier_protocol  what the app and the DLL tell each other: registry settings, presets, job file, language
+crates/zcopier_core      copy engine (on top of BetterCopy), job queue
+crates/zcopier_shell     COM DLL for File Explorer (IShellExtInit + IContextMenu)
+app/                     Tauri 2 app: queue window (app/ui) and backend (app/src-tauri)
 ```
 
 Build on Windows (needs stable Rust and the Visual Studio C++ Build Tools):

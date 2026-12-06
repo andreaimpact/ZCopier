@@ -5189,6 +5189,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "windows 0.58.0",
  "zcopier_core",
+ "zcopier_protocol",
 ]
 
 [[package]]
@@ -5199,6 +5200,15 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.58.0",
+ "zcopier_protocol",
+]
+
+[[package]]
+name = "zcopier_protocol"
+version = "0.6.1"
+dependencies = [
+ "serde",
+ "windows 0.58.0",
 ]
 
 [[package]]
@@ -5207,6 +5217,7 @@ version = "0.6.1"
 dependencies = [
  "windows 0.58.0",
  "windows-core 0.58.0",
+ "zcopier_protocol",
 ]
 
 [[package]]

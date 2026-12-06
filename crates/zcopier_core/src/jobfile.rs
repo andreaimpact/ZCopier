@@ -1,134 +1,58 @@
-//! Job requests coming from outside the app: command-line arguments and job files.
-//!
-//! The shell extension writes a small UTF-8 text file and starts
-//! `zcopier.exe --job <file>`, so that thousands of selected files never hit
-//! the 32K command-line limit. Format, one `key=value` per line:
-//!
-//! ```text
-//! zcopier-job 1
-//! op=copy            (copy | move)
-//! dest=D:\Backup     (omit together with ask-dest=1 to let the app ask)
-//! ask-dest=1         (optional)
-//! conflict=rename    (optional: rename | skip | overwrite | overwrite-if-newer)
-//! clear-clipboard=1  (optional: empty the clipboard after a clean move)
-//! position=top       (optional: end (default) | top = run next | now = start right away)
-//! name=Photos to NAS (optional: the job's name in the queue, e.g. a preset's)
-//! src=C:\a.txt       (one line per source)
-//! ```
+//! Job requests coming from outside the app: command-line arguments and job
+//! files. The job file's format belongs to `zcopier_protocol::jobfile`,
+//! shared with the shell extension that writes it.
 
 use std::path::{Path, PathBuf};
 
+use crate::i18n::tr;
 use crate::model::{ConflictPolicy, JobKind, JobSpec, Position};
+use zcopier_protocol::jobfile::{JobFile, JobFileError};
 
-pub const HEADER: &str = "zcopier-job 1";
+pub use zcopier_protocol::jobfile::HEADER;
 
 /// A job request before the destination is known for sure.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JobRequest {
-    pub kind: JobKind,
-    pub sources: Vec<PathBuf>,
-    /// `None` means: ask the user for a destination folder.
-    pub dest: Option<PathBuf>,
-    pub conflict: Option<ConflictPolicy>,
-    pub clear_clipboard: bool,
-    /// Where the job goes in the queue.
-    pub position: Position,
-    /// The job's name (a preset's); empty: named after its sources.
-    pub name: String,
+pub type JobRequest = JobFile;
+
+impl JobSpec {
+    /// The job a request asks for, going to `dest`, with the default rule for
+    /// existing files when the request names none.
+    pub fn from_request(req: JobRequest, dest: PathBuf, default_conflict: ConflictPolicy) -> JobSpec {
+        JobSpec {
+            kind: req.kind,
+            sources: req.sources,
+            dest,
+            conflict: req.conflict.unwrap_or(default_conflict),
+            clear_clipboard: req.clear_clipboard,
+            name: req.name,
+        }
+    }
 }
 
-impl JobRequest {
-    pub fn into_spec(self, dest: PathBuf, default_conflict: ConflictPolicy) -> JobSpec {
-        JobSpec {
-            kind: self.kind,
-            sources: self.sources,
-            dest,
-            conflict: self.conflict.unwrap_or(default_conflict),
-            clear_clipboard: self.clear_clipboard,
-            name: self.name,
-        }
+/// What went wrong with a job file, in the interface language.
+pub fn describe(e: &JobFileError) -> String {
+    match e {
+        JobFileError::NotAJobFile => tr("This is not a Zcopier job file.", "Questo non è un file di job di Zcopier.").into(),
+        JobFileError::BadLine(l) => format!("{} {l}", tr("Invalid line in the job file:", "Riga non valida nel file di job:")),
+        JobFileError::NoOperation => tr("The job file does not say whether to copy or move.", "Il file di job non dice se copiare o spostare.").into(),
+        JobFileError::UnknownOperation(v) => format!("{} {v}", tr("Unknown operation in the job file:", "Operazione sconosciuta nel file di job:")),
+        JobFileError::UnknownConflict(v) => format!("{} {v}", tr("Unknown rule for existing files:", "Regola sconosciuta per i file esistenti:")),
+        JobFileError::NoSources => tr("The job file lists no files to copy.", "Il file di job non elenca file da copiare.").into(),
+        JobFileError::NoDestination => tr("The job file has no destination.", "Il file di job non ha una destinazione.").into(),
     }
 }
 
 pub fn parse_job_text(text: &str) -> Result<JobRequest, String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.lines();
-    match lines.next() {
-        Some(h) if h.trim() == HEADER => {}
-        _ => return Err("file di job non valido (intestazione mancante)".into()),
-    }
-    let mut kind = None;
-    let mut dest = None;
-    let mut ask_dest = false;
-    let mut conflict = None;
-    let mut clear_clipboard = false;
-    let mut position = Position::End;
-    let mut name = String::new();
-    let mut sources = Vec::new();
-    for line in lines {
-        let line = line.trim_end_matches('\r');
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            return Err(format!("invalid line: {line}"));
-        };
-        match key.trim() {
-            "op" => kind = Some(JobKind::parse(value).ok_or_else(|| format!("operazione sconosciuta: {value}"))?),
-            "dest" => dest = Some(PathBuf::from(value)),
-            "ask-dest" => ask_dest = value.trim() == "1",
-            "conflict" => {
-                conflict = Some(ConflictPolicy::parse(value).ok_or_else(|| format!("regola conflitti sconosciuta: {value}"))?)
-            }
-            "clear-clipboard" => clear_clipboard = value.trim() == "1",
-            "position" => position = Position::parse(value).unwrap_or(Position::End),
-            "name" => name = crate::model::clean_name(value),
-            "src" => sources.push(PathBuf::from(value)),
-            _ => {} // unknown keys are ignored so newer shell extensions keep working
-        }
-    }
-    let kind = kind.ok_or("operazione mancante (op=)")?;
-    if sources.is_empty() {
-        return Err("no source files".into());
-    }
-    if ask_dest {
-        dest = None;
-    } else if dest.is_none() {
-        return Err("destinazione mancante (dest=)".into());
-    }
-    Ok(JobRequest { kind, sources, dest, conflict, clear_clipboard, position, name })
+    JobFile::parse(text).map_err(|e| describe(&e))
 }
 
 pub fn write_job_text(req: &JobRequest) -> String {
-    let mut out = String::new();
-    out.push_str(HEADER);
-    out.push('\n');
-    out.push_str(&format!("op={}\n", req.kind.as_str()));
-    match &req.dest {
-        Some(d) => out.push_str(&format!("dest={}\n", d.display())),
-        None => out.push_str("ask-dest=1\n"),
-    }
-    if let Some(c) = req.conflict {
-        out.push_str(&format!("conflict={}\n", c.as_str()));
-    }
-    if req.clear_clipboard {
-        out.push_str("clear-clipboard=1\n");
-    }
-    if req.position != Position::End {
-        out.push_str(&format!("position={}\n", req.position.as_str()));
-    }
-    if !req.name.is_empty() {
-        out.push_str(&format!("name={}\n", crate::model::clean_name(&req.name)));
-    }
-    for s in &req.sources {
-        out.push_str(&format!("src={}\n", s.display()));
-    }
-    out
+    req.write()
 }
 
 /// Reads a job file and deletes it (job files are one-shot).
 pub fn read_job_file(path: &Path) -> Result<JobRequest, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("{} {}: {e}", tr("Cannot read", "Non riesco a leggere"), path.display()))?;
     let _ = std::fs::remove_file(path);
     parse_job_text(&text)
 }
@@ -168,7 +92,7 @@ where
                 match args[i].as_str() {
                     "--conflict" => {
                         let v = args.get(i + 1).ok_or("--conflict needs a value")?;
-                        conflict = Some(ConflictPolicy::parse(v).ok_or_else(|| format!("regola conflitti sconosciuta: {v}"))?);
+                        conflict = Some(ConflictPolicy::parse(v).ok_or_else(|| describe(&JobFileError::UnknownConflict(v.clone())))?);
                         i += 2;
                     }
                     "--ask-dest" => {
@@ -192,7 +116,7 @@ where
             }
             let dest = if ask_dest { None } else { paths.pop() };
             if paths.is_empty() {
-                return Err(format!("uso: zcopier {} <sorgenti...> <destinazione>", kind.as_str()));
+                return Err(format!("{} zcopier {} <sources...> <destination>", tr("Usage:", "Uso:"), kind.as_str()));
             }
             out.push(JobRequest { kind, sources: paths, dest, conflict, clear_clipboard: false, position, name: String::new() });
             continue;

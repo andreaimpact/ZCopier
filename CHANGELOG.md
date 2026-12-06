@@ -6,6 +6,9 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Changed: the app and the File Explorer extension share one definition of what they tell each other (registry settings, presets, job file, language); the app no longer runs `reg.exe` for its own settings.
+- Changed: errors in a job file are shown in the interface language.
+
 ## [0.6.1] - 2026-12-06
 
 - Fixed: a job without a name had a different name in the notifications ("photos and 3") than in the window ("photos and 3 more"); both now use the window's.
