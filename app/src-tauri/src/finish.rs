@@ -57,10 +57,6 @@ pub struct Tracker {
     reported: HashSet<u64>,
 }
 
-fn is_busy(status: JobStatus) -> bool {
-    matches!(status, JobStatus::Queued | JobStatus::Running | JobStatus::Paused)
-}
-
 impl Tracker {
     /// Feeds a snapshot. Returns a report the first time the queue has no
     /// running, paused or waiting job left after some job finished. Held jobs
@@ -74,7 +70,7 @@ impl Tracker {
             self.reported.extend(snap.jobs.iter().filter(|j| j.status.is_finished()).map(|j| j.id));
             return None;
         }
-        if snap.jobs.iter().any(|j| is_busy(j.status)) {
+        if snap.jobs.iter().any(|j| j.status.is_busy()) {
             return None;
         }
         let mut report = Report::default();
@@ -84,7 +80,7 @@ impl Tracker {
                 continue;
             }
             report.jobs += 1;
-            report.name = (report.jobs == 1).then(|| j.title());
+            report.name = (report.jobs == 1).then(|| j.title.clone());
             report.files += j.files_done;
             report.bytes += j.bytes_done;
             if j.status == JobStatus::Failed {
@@ -124,16 +120,16 @@ pub struct StartTracker {
 
 impl StartTracker {
     pub fn observe(&mut self, snap: &QueueView) -> Option<StartReport> {
-        let busy = snap.jobs.iter().any(|j| matches!(j.status, JobStatus::Running | JobStatus::Paused));
+        let busy = snap.jobs.iter().any(|j| j.status.is_active());
         let started = busy && !self.busy;
         self.busy = busy;
         if !started {
             return None;
         }
         let mut r = StartReport { all_moves: true, ..Default::default() };
-        for j in snap.jobs.iter().filter(|j| is_busy(j.status)) {
+        for j in snap.jobs.iter().filter(|j| j.status.is_busy()) {
             r.jobs += 1;
-            r.name = (r.jobs == 1).then(|| j.title());
+            r.name = (r.jobs == 1).then(|| j.title.clone());
             r.items += j.sources.len();
             if !r.dests.contains(&j.dest) {
                 r.dests.push(j.dest.clone());
@@ -182,18 +178,22 @@ pub fn notify(hwnd: isize, title: &str, text: &str, warning: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zcopier_core::model::{ConflictPolicy, FailureView, JobView, Phase};
+    use zcopier_core::model::{current_job, ConflictPolicy, FailureView, JobView, Phase, QueueCounts};
 
     fn job(id: u64, status: JobStatus) -> JobView {
         JobView {
             id,
             name: String::new(),
             default_name: String::new(),
+            title: format!("job{id}"),
+            default_title: format!("job{id}"),
             kind: JobKind::Copy,
             sources: vec![format!("C:\\src\\job{id}")],
             dest: format!("D:\\dest{}", id % 2),
             conflict: ConflictPolicy::Ask,
             status,
+            finished: status.is_finished(),
+            actions: status.actions(2),
             phase: Phase::Waiting,
             total_files: 0,
             total_bytes: 0,
@@ -223,6 +223,8 @@ mod tests {
             version: 0,
             paused: false,
             max_parallel: 1,
+            counts: QueueCounts::of(&jobs),
+            current: current_job(&jobs),
             jobs,
             overall: None,
             total_bytes: 0,
@@ -273,6 +275,7 @@ mod tests {
         t.observe(&snap(vec![]));
         let mut j = job(1, JobStatus::Done);
         j.name = "Holiday photos".into();
+        j.title = j.name.clone(); // as the snapshot names it
         assert_eq!(t.observe(&snap(vec![j.clone()])).unwrap().name.as_deref(), Some("Holiday photos"));
         let r = t.observe(&snap(vec![j, job(2, JobStatus::Done), job(3, JobStatus::Done)])).unwrap();
         assert_eq!((r.jobs, r.name), (2, None));

@@ -165,7 +165,6 @@ const TRANSLATIONS = {
       "Done": "Completato",
       "With errors": "Con errori",
       "Cancelled": "Annullato",
-      "{first} and {n} more": "{first} e altri {n}",
       "1 job to complete": "1 job da completare",
       "{n} jobs to complete": "{n} job da completare",
       "queue paused": "coda in pausa",
