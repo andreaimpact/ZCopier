@@ -275,6 +275,7 @@ mod tests {
         t.observe(&snap(vec![]));
         let mut j = job(1, JobStatus::Done);
         j.name = "Holiday photos".into();
+        j.title = j.name.clone(); // as the snapshot names it
         assert_eq!(t.observe(&snap(vec![j.clone()])).unwrap().name.as_deref(), Some("Holiday photos"));
         let r = t.observe(&snap(vec![j, job(2, JobStatus::Done), job(3, JobStatus::Done)])).unwrap();
         assert_eq!((r.jobs, r.name), (2, None));
