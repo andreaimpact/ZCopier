@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 use zcopier_core::i18n::tr;
 
 /// Repository whose releases carry the installer (see .github/workflows/release.yml).
-pub const REPO: &str = "andreaimpact/zcopier";
+pub const REPO: &str = "Impact-Spa/ZCopier";
+
+/// Where the repository lived before it moved to the organization. Asked when
+/// REPO does not answer yet (before the move), and accepted as installer source.
+pub const PREVIOUS_REPO: &str = "andreaimpact/zcopier";
 
 pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -99,19 +103,32 @@ fn work_dir() -> std::path::PathBuf {
     dir
 }
 
-/// Asks GitHub for the latest release.
+/// Asks GitHub for the latest release, first of REPO and then, if REPO does not
+/// answer with a release (before the move), of PREVIOUS_REPO.
 pub fn check() -> Result<UpdateInfo, String> {
+    latest_release(REPO).or_else(|_| latest_release(PREVIOUS_REPO))
+}
+
+fn latest_release(repo: &str) -> Result<UpdateInfo, String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default();
     // The query string keeps the system download cache from answering with an old copy.
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest?t={stamp}");
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest?t={stamp}");
     let file = work_dir().join("latest.json");
     download(&url, &file).map_err(|e| format!("{}: {e}", tr("Could not reach GitHub", "Impossibile contattare GitHub")))?;
     let json = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&file);
     from_release(&json, current_version())
+}
+
+/// True when `url` is a release download of REPO or PREVIOUS_REPO.
+fn is_release_download(url: &str) -> bool {
+    let url = url.to_ascii_lowercase();
+    [REPO, PREVIOUS_REPO]
+        .iter()
+        .any(|repo| url.starts_with(&format!("https://github.com/{repo}/releases/download/").to_ascii_lowercase()))
 }
 
 /// Downloads the installer and starts it. The caller then quits Zcopier so the
@@ -121,8 +138,7 @@ pub fn download_and_start(url: &str, name: &str) -> Result<(), String> {
     if !safe.to_ascii_lowercase().ends_with(".exe") {
         return Err(tr("the release installer is not an .exe", "l'installer della release non è un .exe").into());
     }
-    let expected = format!("https://github.com/{REPO}/releases/download/").to_ascii_lowercase();
-    if !url.to_ascii_lowercase().starts_with(&expected) {
+    if !is_release_download(url) {
         return Err(tr("unexpected installer address", "indirizzo dell'installer inatteso").into());
     }
     let path = work_dir().join(safe);
@@ -134,6 +150,15 @@ pub fn download_and_start(url: &str, name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_sources() {
+        assert!(is_release_download("https://github.com/Impact-Spa/ZCopier/releases/download/v0.7.0/Zcopier-setup.exe"));
+        assert!(is_release_download("https://github.com/impact-spa/zcopier/releases/download/v0.7.0/Zcopier-setup.exe"));
+        assert!(is_release_download("https://github.com/andreaimpact/zcopier/releases/download/v0.6.2/Zcopier-setup.exe"));
+        assert!(!is_release_download("https://github.com/someone/zcopier/releases/download/v0.7.0/Zcopier-setup.exe"));
+        assert!(!is_release_download("https://github.com/Impact-Spa/ZCopier-evil/releases/download/v1/x.exe"));
+    }
 
     #[test]
     fn versions() {

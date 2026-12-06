@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Changed: "Check for updates" looks for releases at the repository's new address (Impact-Spa/ZCopier) and still accepts installers from the old one (andreaimpact/zcopier), so updates keep working after the repository moves.
+
 ## [0.6.2] - 2026-12-06
 
 - Changed: the app and the File Explorer extension share one definition of what they tell each other (registry settings, presets, job file, language); the app no longer runs `reg.exe` for its own settings.
