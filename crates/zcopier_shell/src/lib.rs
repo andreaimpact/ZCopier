@@ -20,6 +20,9 @@
 mod icons;
 
 use icons::Icon;
+use zcopier_protocol::jobfile::JobFile;
+use zcopier_protocol::preset::MenuPreset;
+use zcopier_protocol::{registry, JobKind};
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -38,7 +41,7 @@ use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::ReleaseStgMedium;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
@@ -273,16 +276,8 @@ enum Op {
     ManagePresets,
 }
 
-/// Where the job goes in Zcopier's queue (same names as the job file).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Pos {
-    /// Starts right away.
-    Now,
-    /// End of the queue.
-    End,
-    /// Next to start.
-    Top,
-}
+/// Where the job goes in Zcopier's queue: Now, End or Top.
+use zcopier_protocol::Position as Pos;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Command {
@@ -299,35 +294,11 @@ const fn cmd(op: Op, pos: Pos) -> Command {
 /// Italian menu entries; refreshed from the app's setting at every menu.
 static ITALIAN: AtomicBool = AtomicBool::new(false);
 
-/// HKCU\Software\Zcopier Language ("auto", "en", "it"), written by the app;
-/// "auto" or missing follows the Windows display language.
+/// The app's language setting, from the registry; "auto" or missing follows
+/// the Windows display language.
 fn refresh_language() {
-    let mut buf = [0u16; 16];
-    let mut size = std::mem::size_of_val(&buf) as u32;
-    let r = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Zcopier"),
-            w!("Language"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr() as *mut c_void),
-            Some(&mut size),
-        )
-    };
-    let setting = if r == ERROR_SUCCESS {
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        String::from_utf16_lossy(&buf[..len])
-    } else {
-        String::new()
-    };
-    let italian = match setting.as_str() {
-        "it" => true,
-        "en" => false,
-        // LANG_ITALIAN is primary language 0x10.
-        _ => (unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3ff) == 0x10,
-    };
-    ITALIAN.store(italian, Ordering::Relaxed);
+    let lang = zcopier_protocol::language::resolve(&registry::language());
+    ITALIAN.store(lang == zcopier_protocol::language::Lang::It, Ordering::Relaxed);
 }
 
 fn tr(en: &'static str, it: &'static str) -> &'static str {
@@ -426,68 +397,8 @@ struct State {
     presets: Vec<Preset>,
 }
 
-/// A preset as the app writes it to HKCU\Software\Zcopier `Presets`
-/// (format in `zcopier_core::presets`, parsed here without that crate).
-#[derive(Clone, Debug)]
-struct Preset {
-    is_move: bool,
-    pos: Pos,
-    dest: PathBuf,
-    name: String,
-}
-
-fn parse_preset(line: &str) -> Option<Preset> {
-    let mut f = line.splitn(4, '\t');
-    let is_move = match f.next()? {
-        "copy" => false,
-        "move" => true,
-        _ => return None,
-    };
-    let pos = match f.next()? {
-        "now" => Pos::Now,
-        "end" => Pos::End,
-        "top" => Pos::Top,
-        _ => return None,
-    };
-    let dest = f.next()?;
-    let name = f.next()?.to_string();
-    if dest.is_empty() {
-        return None;
-    }
-    Some(Preset { is_move, pos, dest: PathBuf::from(dest), name })
-}
-
-/// At most this many presets in the menu (the app writes no more anyway).
-const MAX_PRESETS: usize = 8;
-
-fn read_presets() -> Vec<Preset> {
-    let mut size: u32 = 0;
-    unsafe {
-        let r = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Zcopier"), w!("Presets"), RRF_RT_REG_MULTI_SZ, None, None, Some(&mut size));
-        if r != ERROR_SUCCESS || size == 0 || size > 256 * 1024 {
-            return Vec::new();
-        }
-        let mut buf = vec![0u16; size as usize / 2 + 1];
-        let r = RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Zcopier"),
-            w!("Presets"),
-            RRF_RT_REG_MULTI_SZ,
-            None,
-            Some(buf.as_mut_ptr() as *mut c_void),
-            Some(&mut size),
-        );
-        if r != ERROR_SUCCESS {
-            return Vec::new();
-        }
-        buf.truncate(size as usize / 2);
-        buf.split(|&c| c == 0)
-            .filter(|s| !s.is_empty())
-            .filter_map(|s| parse_preset(&String::from_utf16_lossy(s)))
-            .take(MAX_PRESETS)
-            .collect()
-    }
-}
+/// A preset as the app writes it to the registry.
+type Preset = MenuPreset;
 
 /// Menu text: '&' would underline the next letter.
 fn menu_text(s: &str) -> String {
@@ -572,24 +483,6 @@ fn preferred_effect(obj: &IDataObject) -> Option<u32> {
     }
 }
 
-/// HKCU\Software\Zcopier DefaultHandler = 1, written by the app's settings.
-fn default_handler_on() -> bool {
-    let mut value: u32 = 0;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let r = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Zcopier"),
-            w!("DefaultHandler"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut u32 as *mut c_void),
-            Some(&mut size),
-        )
-    };
-    r == ERROR_SUCCESS && value == 1
-}
-
 fn key_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(vk.0 as i32) < 0 }
 }
@@ -604,7 +497,7 @@ fn drive_of(p: &Path) -> Option<String> {
 /// What a plain drop (or Ctrl+V) should do when Zcopier replaces Windows,
 /// or None to leave it to Explorer.
 fn default_drop_op(st: &State) -> Option<Op> {
-    if !default_handler_on() || st.files.is_empty() || !app_path().exists() {
+    if !registry::default_handler() || st.files.is_empty() || !app_path().exists() {
         return None;
     }
     let dest = st.folder.as_ref()?;
@@ -752,8 +645,8 @@ unsafe fn insert_queue_submenu(
         AppendMenuW(sub, MF_STRING | MF_GRAYED | MF_DISABLED, 0, PCWSTR(heading.as_ptr()))?;
         for i in 0..st.presets.len() {
             let p = &st.presets[i];
-            let label = wide(&format!("{}\t{}", menu_text(&p.name), pos_text(p.pos)));
-            let c = cmd(Op::Preset(i as u8), p.pos);
+            let label = wide(&format!("{}\t{}", menu_text(&p.name), pos_text(p.position)));
+            let c = cmd(Op::Preset(i as u8), p.position);
             let id = idcmdfirst + st.commands.len() as u32;
             AppendMenuW(sub, MF_STRING, id as usize, PCWSTR(label.as_ptr()))?;
             icons::set(sub, id, false, c.icon(is_move));
@@ -882,7 +775,7 @@ impl IContextMenu_Impl for Extension_Impl {
                         items.extend([cmd(Op::PasteInto, Pos::Now), cmd(Op::PasteInto, Pos::End), cmd(Op::PasteInto, Pos::Top)]);
                     }
                     // Presets, as many as the command ids left allow.
-                    let mut presets = read_presets();
+                    let mut presets = registry::presets();
                     let used = st.commands.len() + items.len() + 1; // + "Manage presets..."
                     presets.truncate((max as usize).saturating_sub(used));
                     st.presets = presets;
@@ -912,30 +805,27 @@ impl IContextMenu_Impl for Extension_Impl {
             Op::ManagePresets => return start_app(&["--presets"]).map_err(|_| Error::from(E_FAIL)),
             Op::Preset(i) => {
                 let Some(p) = st.presets.get(i as usize) else { return Err(E_FAIL.into()) };
-                Job {
-                    op: if p.is_move { "move" } else { "copy" },
-                    dest: Some(p.dest.clone()),
-                    sources: st.files.clone(),
-                    clear_clipboard: false,
-                    pos: p.pos,
-                    // A preset with no name of its own is labelled with its
-                    // destination in the menu; in the queue it keeps the
-                    // usual name, after its sources.
-                    name: if p.dest.as_os_str() == p.name.as_str() { String::new() } else { p.name.clone() },
+                JobFile {
+                    kind: p.kind,
+                    dest: Some(PathBuf::from(&p.dest)),
+                    position: p.position,
+                    name: p.job_name().to_string(),
+                    ..job(JobKind::Copy, None, st.files.clone(), false, pos)
                 }
             }
-            Op::CopyTo => Job { op: "copy", dest: None, sources: st.files.clone(), clear_clipboard: false, pos, name: String::new() },
-            Op::MoveTo => Job { op: "move", dest: None, sources: st.files.clone(), clear_clipboard: false, pos, name: String::new() },
-            Op::CopyHere => Job { op: "copy", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: false, pos, name: String::new() },
+            Op::CopyTo => job(JobKind::Copy, None, st.files.clone(), false, pos),
+            Op::MoveTo => job(JobKind::Move, None, st.files.clone(), false, pos),
+            Op::CopyHere => job(JobKind::Copy, st.folder.clone(), st.files.clone(), false, pos),
             Op::MoveHere => {
                 // A plain-drag "move" that came from a cut-and-paste empties the clipboard like Explorer.
                 let from_paste = st.preferred_effect.is_some();
-                Job { op: "move", dest: st.folder.clone(), sources: st.files.clone(), clear_clipboard: from_paste, pos, name: String::new() }
+                job(JobKind::Move, st.folder.clone(), st.files.clone(), from_paste, pos)
             }
             Op::PasteInto | Op::PasteHere => {
                 let dest = if cmd.op == Op::PasteInto { st.files.first().cloned() } else { st.folder.clone() };
                 let Some((sources, is_move)) = read_clipboard() else { return Err(E_FAIL.into()) };
-                Job { op: if is_move { "move" } else { "copy" }, dest, sources, clear_clipboard: is_move, pos, name: String::new() }
+                let kind = if is_move { JobKind::Move } else { JobKind::Copy };
+                job(kind, dest, sources, is_move, pos)
             }
         };
         launch(&job).map_err(|_| Error::from(E_FAIL))
@@ -961,46 +851,16 @@ impl IContextMenu_Impl for Extension_Impl {
 
 // ---------------------------------------------------------------- launching the app
 
-struct Job {
-    op: &'static str,
-    dest: Option<PathBuf>,
-    sources: Vec<PathBuf>,
-    clear_clipboard: bool,
-    pos: Pos,
-    /// The job's name in the queue (a preset's); empty: named after its sources.
-    name: String,
-}
-
-/// Same format as `zcopier_core::jobfile` (kept dependency-free here on purpose).
-fn job_text(job: &Job) -> String {
-    let mut s = String::from("zcopier-job 1\n");
-    s.push_str(&format!("op={}\n", job.op));
-    match &job.dest {
-        Some(d) => s.push_str(&format!("dest={}\n", d.display())),
-        None => s.push_str("ask-dest=1\n"),
-    }
-    if job.clear_clipboard {
-        s.push_str("clear-clipboard=1\n");
-    }
-    match job.pos {
-        Pos::Now => s.push_str("position=now\n"),
-        Pos::Top => s.push_str("position=top\n"),
-        Pos::End => {}
-    }
-    if !job.name.is_empty() {
-        s.push_str(&format!("name={}\n", job.name.replace(['\r', '\n'], " ")));
-    }
-    for src in &job.sources {
-        s.push_str(&format!("src={}\n", src.display()));
-    }
-    s
-}
-
 fn app_path() -> PathBuf {
     dll_path().parent().map(Path::to_path_buf).unwrap_or_default().join("zcopier.exe")
 }
 
-fn launch(job: &Job) -> std::io::Result<()> {
+/// A job for the app; `dest` `None` lets the app ask for the folder.
+fn job(kind: JobKind, dest: Option<PathBuf>, sources: Vec<PathBuf>, clear_clipboard: bool, position: Pos) -> JobFile {
+    JobFile { kind, sources, dest, conflict: None, clear_clipboard, position, name: String::new() }
+}
+
+fn launch(job: &JobFile) -> std::io::Result<()> {
     if job.sources.is_empty() {
         return Ok(());
     }
@@ -1008,7 +868,7 @@ fn launch(job: &Job) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let file = dir.join(format!("job-{}-{stamp}.zcj", std::process::id()));
-    std::fs::write(&file, job_text(job))?;
+    std::fs::write(&file, job.write())?;
     let file_arg = file.display().to_string();
     start_app(&["--job", &file_arg]).inspect_err(|_| {
         let _ = std::fs::remove_file(&file);

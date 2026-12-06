@@ -77,64 +77,30 @@ mod imp {
         }
     }
 
-    /// Read by zcopier_shell.dll: when 1, Zcopier takes over plain drag and
-    /// drop and Ctrl+V in Explorer.
-    const SETTINGS_KEY: &str = r"HKCU\Software\Zcopier";
+    // The settings zcopier_shell.dll reads: zcopier_protocol::registry.
+    use zcopier_protocol::registry;
 
+    /// When on, Zcopier takes over plain drag and drop and Ctrl+V in Explorer.
     pub fn default_handler_enabled() -> bool {
-        Command::new("reg")
-            .args(["query", SETTINGS_KEY, "/v", "DefaultHandler"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("0x1"))
-            .unwrap_or(false)
+        registry::default_handler()
     }
 
     pub fn set_default_handler(on: bool) -> Result<(), String> {
-        let v = if on { "1" } else { "0" };
-        if reg(&["add", SETTINGS_KEY, "/v", "DefaultHandler", "/t", "REG_DWORD", "/d", v, "/f"]) {
+        if registry::set_default_handler(on) {
             Ok(())
         } else {
             Err(tr("Could not save the setting in the registry.", "Non riesco a salvare l'impostazione nel registro.").into())
         }
     }
 
-    /// Read by zcopier_shell.dll to pick the language of its menu entries.
+    /// The language of the extension's menu entries.
     pub fn set_language(setting: &str) {
-        let _ = reg(&["add", SETTINGS_KEY, "/v", "Language", "/t", "REG_SZ", "/d", setting, "/f"]);
+        let _ = registry::set_language(setting);
     }
 
-    /// Read by zcopier_shell.dll at every right-click: the visible presets,
-    /// one string each (format in `zcopier_core::presets`).
+    /// The presets in the extension's menu, read at every right-click.
     pub fn set_presets(presets: &[Preset]) {
-        use windows::core::{w, PCWSTR};
-        use windows::Win32::Foundation::ERROR_SUCCESS;
-        use windows::Win32::System::Registry::{
-            RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_MULTI_SZ,
-            REG_OPTION_NON_VOLATILE,
-        };
-        let lines = zcopier_core::presets::registry_lines(presets);
-        unsafe {
-            let mut key = HKEY::default();
-            if RegCreateKeyExW(HKEY_CURRENT_USER, w!("Software\\Zcopier"), 0, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None)
-                != ERROR_SUCCESS
-            {
-                return;
-            }
-            if lines.is_empty() {
-                let _ = RegDeleteValueW(key, w!("Presets"));
-            } else {
-                let mut data: Vec<u16> = Vec::new();
-                for l in &lines {
-                    data.extend(l.encode_utf16());
-                    data.push(0);
-                }
-                data.push(0);
-                let bytes = std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2);
-                let _ = RegSetValueExW(key, w!("Presets"), 0, REG_MULTI_SZ, Some(bytes));
-            }
-            let _ = RegCloseKey(key);
-        }
+        let _ = registry::set_presets(&zcopier_core::presets::menu_entries(presets));
     }
 
     pub fn set_installed(install: bool) -> Result<(), String> {

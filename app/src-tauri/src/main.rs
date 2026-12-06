@@ -153,7 +153,7 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
         let position = req.position;
         match req.dest.clone() {
             Some(dest) => {
-                add_spec(&state, req.into_spec(dest, default_conflict), position);
+                add_spec(&state, JobSpec::from_request(req, dest, default_conflict), position);
             }
             None => {
                 // "Copy to..." from Explorer: ask where, off the main thread.
@@ -179,7 +179,7 @@ fn handle_requests(app: &tauri::AppHandle, requests: Vec<JobRequest>) {
                     .collect();
                     if !dests.is_empty() {
                         let state = app.state::<AppState>();
-                        let spec = req.into_spec(PathBuf::new(), default_conflict);
+                        let spec = JobSpec::from_request(req, PathBuf::new(), default_conflict);
                         state.queue.add_to_each(spec, &dests, position);
                     }
                 });

@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [target.'cfg(windows)'.dependencies]
+zcopier_protocol = { path = "../zcopier_protocol" }
 windows-core = "0.58"
 windows = { version = "0.58", features = [
     "implement",

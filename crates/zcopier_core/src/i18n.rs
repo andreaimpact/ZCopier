@@ -4,11 +4,8 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lang {
-    En,
-    It,
-}
+/// The language rule is shared with the shell extension.
+pub use zcopier_protocol::language::{code, resolve, Lang};
 
 static LANG: AtomicU8 = AtomicU8::new(0);
 
@@ -25,37 +22,6 @@ pub fn tr<'a>(en: &'a str, it: &'a str) -> &'a str {
     match get() {
         Lang::En => en,
         Lang::It => it,
-    }
-}
-
-/// "auto" follows the Windows display language; anything else names a language.
-pub fn resolve(setting: &str) -> Lang {
-    match setting {
-        "it" => Lang::It,
-        "en" => Lang::En,
-        _ => system(),
-    }
-}
-
-#[cfg(windows)]
-fn system() -> Lang {
-    // LANG_ITALIAN is primary language 0x10.
-    let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
-    if id & 0x3ff == 0x10 { Lang::It } else { Lang::En }
-}
-
-#[cfg(not(windows))]
-fn system() -> Lang {
-    match std::env::var("LANG") {
-        Ok(v) if v.starts_with("it") => Lang::It,
-        _ => Lang::En,
-    }
-}
-
-pub fn code(lang: Lang) -> &'static str {
-    match lang {
-        Lang::En => "en",
-        Lang::It => "it",
     }
 }
 
