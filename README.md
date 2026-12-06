@@ -75,7 +75,7 @@ queue of the running instance. On Windows 11 the entries are in the classic menu
 
 ## Install
 
-Download the installer from the [latest release](https://github.com/andreaimpact/zcopier/releases/latest)
+Download the installer from the [latest release](https://github.com/Impact-Spa/zcopier/releases/latest)
 (`Zcopier_<version>_x64-setup.exe`, per-user, registers the Explorer extension) or the portable zip
 (`zcopier.exe`, `zcopier_shell.dll` and `install.ps1` / `uninstall.ps1` to turn the integration on or off).
 The integration can also be toggled from the app: ⚙ Settings → File Explorer.
