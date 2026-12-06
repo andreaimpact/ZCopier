@@ -6,6 +6,10 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
+- Fixed: a job without a name had a different name in the notifications ("photos and 3") than in the window ("photos and 3 more"); both now use the window's.
+- Changed: the tray tooltip counts held jobs among the jobs still in the queue, as the window does.
+- Changed: the queue decides in one place what can be done with a job in each state (pause, hold, resume, retry, cancel, remove, move, change the conflict rule, open), and the window, the compact view and the app's commands all follow it.
+
 ## [0.6.0] - 2026-12-05
 
 - Changed: in the compact view the top bar shows the whole queue and the bottom bar the file being copied; the job's progress stays as text.

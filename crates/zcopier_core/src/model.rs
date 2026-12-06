@@ -151,12 +151,100 @@ pub enum JobStatus {
 }
 
 impl JobStatus {
+    /// Started and not finished: running or paused.
     pub fn is_active(&self) -> bool {
         matches!(self, JobStatus::Running | JobStatus::Paused)
     }
 
     pub fn is_finished(&self) -> bool {
         matches!(self, JobStatus::Done | JobStatus::Failed | JobStatus::Cancelled)
+    }
+
+    /// Still to do: waiting, held, running or paused. A held job counts,
+    /// because it is work the user still has to finish.
+    pub fn is_unfinished(&self) -> bool {
+        !self.is_finished()
+    }
+
+    /// Will finish without the user doing anything more: queued, running or
+    /// paused. A held job does not count. It never starts by itself, so the
+    /// queue is "done" (and says so) while only held jobs are left.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, JobStatus::Queued | JobStatus::Running | JobStatus::Paused)
+    }
+
+    /// Waiting for its turn, held or not.
+    pub fn is_waiting(&self) -> bool {
+        matches!(self, JobStatus::Queued | JobStatus::Held)
+    }
+
+    /// What the user may do with a job in this state. This is the only place
+    /// that says so: the snapshot carries it to the UI, and
+    /// [`crate::queue::Queue::act`] refuses anything not in it.
+    /// `files_done` decides [`JobAction::Open`]: a failed job that copied
+    /// nothing has nothing to show.
+    pub fn actions(&self, files_done: usize) -> Vec<JobAction> {
+        use JobAction::*;
+        let mut a = match self {
+            JobStatus::Queued => vec![Hold, Cancel, Move, Conflict],
+            JobStatus::Held => vec![Resume, Cancel, Move, Conflict],
+            JobStatus::Running => vec![Pause, Cancel, Move, MoveFile],
+            JobStatus::Paused => vec![Resume, Cancel, Move, MoveFile],
+            JobStatus::Done => vec![Open],
+            JobStatus::Failed if files_done > 0 => vec![Retry, Open],
+            JobStatus::Failed => vec![Retry],
+            JobStatus::Cancelled => vec![Retry],
+        };
+        a.extend([Rename, Remove]);
+        a
+    }
+}
+
+/// Something the user can do to one job. The names are the ones the UI sends
+/// to the app's `job_action` command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JobAction {
+    /// Pause a running job.
+    Pause,
+    /// Hold a queued job back, so it does not start.
+    Hold,
+    /// Resume a paused job, or release a held one.
+    Resume,
+    /// Put a failed or cancelled job back in the queue.
+    Retry,
+    /// Stop a job that has not finished.
+    Cancel,
+    /// Take the job off the list, cancelling it first if needed.
+    Remove,
+    /// Change the job's place in the queue.
+    Move,
+    /// Reorder the files a started job has not copied yet.
+    MoveFile,
+    /// Change the conflict rule, before the job starts.
+    Conflict,
+    /// Give the job a name of the user's own.
+    Rename,
+    /// Open the destination folder (the UI does it; the queue has no part).
+    Open,
+}
+
+/// The name a job is shown under when it has none: its first source, and how
+/// many more there are ("photos and 3 more"), in the interface language.
+pub fn sources_title(sources: &[String]) -> String {
+    sources_title_in(crate::i18n::get(), sources)
+}
+
+/// [`sources_title`] in a given language.
+pub fn sources_title_in(lang: crate::i18n::Lang, sources: &[String]) -> String {
+    let first = sources
+        .first()
+        .map(|p| p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(p).to_string())
+        .unwrap_or_default();
+    match (sources.len().saturating_sub(1), lang) {
+        (0, _) => first,
+        (more, crate::i18n::Lang::En) => format!("{first} and {more} more"),
+        (more, crate::i18n::Lang::It) => format!("{first} e altri {more}"),
     }
 }
 
@@ -496,11 +584,20 @@ pub struct JobView {
     pub name: String,
     /// The name it has otherwise (a preset's name); empty means it comes from the sources.
     pub default_name: String,
+    /// The name to show: `name`, else `default_title`.
+    pub title: String,
+    /// The name it goes back to when the user clears theirs: `default_name`,
+    /// else [`sources_title`].
+    pub default_title: String,
     pub kind: JobKind,
     pub sources: Vec<String>,
     pub dest: String,
     pub conflict: ConflictPolicy,
     pub status: JobStatus,
+    /// Done, failed or cancelled: [`JobStatus::is_finished`].
+    pub finished: bool,
+    /// What the user may do with it now: [`JobStatus::actions`].
+    pub actions: Vec<JobAction>,
     pub phase: Phase,
     pub total_files: usize,
     pub total_bytes: u64,
@@ -525,31 +622,6 @@ pub struct JobView {
     pub files_waiting: usize,
 }
 
-impl JobView {
-    /// The name shown for the job: the one the user gave it, else the
-    /// preset's, else `None` (the caller names it after its sources).
-    pub fn label(&self) -> Option<&str> {
-        [self.name.as_str(), self.default_name.as_str()].into_iter().find(|n| !n.is_empty())
-    }
-
-    /// The name shown for the job, as the queue shows it: its own name, or
-    /// "first source and N more".
-    pub fn title(&self) -> String {
-        if let Some(name) = self.label() {
-            return name.to_string();
-        }
-        let first = self
-            .sources
-            .first()
-            .map(|p| p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(p).to_string())
-            .unwrap_or_default();
-        match self.sources.len().saturating_sub(1) {
-            0 => first,
-            more => format!("{first} {} {more}", crate::i18n::tr("and", "e altri")),
-        }
-    }
-}
-
 /// Snapshot of the whole queue, sent to the UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -558,6 +630,10 @@ pub struct QueueView {
     pub paused: bool,
     pub max_parallel: usize,
     pub jobs: Vec<JobView>,
+    /// How many jobs are in each state.
+    pub counts: QueueCounts,
+    /// The job the queue is about now: the first running one, else the first paused one.
+    pub current: Option<u64>,
     /// Overall progress of running, paused and queued jobs, 0.0 to 1.0, if there are any.
     pub overall: Option<f64>,
     /// Bytes of the unfinished jobs, summed.
@@ -571,6 +647,52 @@ pub struct QueueView {
     pub eta_partial: bool,
     /// Time since the queue got busy (or how long the last busy stretch took).
     pub elapsed_secs: Option<u64>,
+}
+
+/// How many jobs of the queue are in each state, counted once for the
+/// window, the compact view, the tray and the notifications.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueCounts {
+    /// Not finished yet, held jobs included ([`JobStatus::is_unfinished`]).
+    pub unfinished: usize,
+    /// Waiting for their turn, held or not.
+    pub waiting: usize,
+    pub running: usize,
+    pub paused: usize,
+    pub done: usize,
+    pub failed: usize,
+    pub cancelled: usize,
+    /// Done, failed or cancelled.
+    pub finished: usize,
+}
+
+impl QueueCounts {
+    pub fn of(jobs: &[JobView]) -> Self {
+        let mut c = QueueCounts::default();
+        for j in jobs {
+            c.unfinished += j.status.is_unfinished() as usize;
+            c.waiting += j.status.is_waiting() as usize;
+            match j.status {
+                JobStatus::Running => c.running += 1,
+                JobStatus::Paused => c.paused += 1,
+                JobStatus::Done => c.done += 1,
+                JobStatus::Failed => c.failed += 1,
+                JobStatus::Cancelled => c.cancelled += 1,
+                JobStatus::Queued | JobStatus::Held => {}
+            }
+        }
+        c.finished = c.done + c.failed + c.cancelled;
+        c
+    }
+}
+
+/// The job the queue is about now: the first running one, else the first paused one.
+pub fn current_job(jobs: &[JobView]) -> Option<u64> {
+    jobs.iter()
+        .find(|j| j.status == JobStatus::Running)
+        .or_else(|| jobs.iter().find(|j| j.status == JobStatus::Paused))
+        .map(|j| j.id)
 }
 
 /// Turns a long-path (`\\?\C:\x`, `\\?\UNC\srv\x`) back into the form users know.
@@ -588,6 +710,55 @@ pub fn display_path(p: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_user_may_do_in_each_state() {
+        use JobAction::*;
+        let table = [
+            (JobStatus::Queued, 0, vec![Hold, Cancel, Move, Conflict, Rename, Remove]),
+            (JobStatus::Held, 0, vec![Resume, Cancel, Move, Conflict, Rename, Remove]),
+            (JobStatus::Running, 0, vec![Pause, Cancel, Move, MoveFile, Rename, Remove]),
+            (JobStatus::Paused, 0, vec![Resume, Cancel, Move, MoveFile, Rename, Remove]),
+            (JobStatus::Done, 3, vec![Open, Rename, Remove]),
+            (JobStatus::Failed, 3, vec![Retry, Open, Rename, Remove]),
+            (JobStatus::Failed, 0, vec![Retry, Rename, Remove]),
+            (JobStatus::Cancelled, 3, vec![Retry, Rename, Remove]),
+        ];
+        for (status, files_done, want) in table {
+            assert_eq!(status.actions(files_done), want, "{status:?} with {files_done} files done");
+        }
+        // The UI gets them by these names.
+        assert_eq!(serde_json::to_string(&MoveFile).unwrap(), "\"move-file\"");
+        assert_eq!(serde_json::from_str::<JobAction>("\"hold\"").unwrap(), Hold);
+    }
+
+    #[test]
+    fn held_jobs_are_unfinished_but_not_busy() {
+        let all = [
+            JobStatus::Queued,
+            JobStatus::Held,
+            JobStatus::Running,
+            JobStatus::Paused,
+            JobStatus::Done,
+            JobStatus::Failed,
+            JobStatus::Cancelled,
+        ];
+        let unfinished: Vec<_> = all.iter().filter(|s| s.is_unfinished()).collect();
+        let busy: Vec<_> = all.iter().filter(|s| s.is_busy()).collect();
+        assert_eq!(unfinished, [&JobStatus::Queued, &JobStatus::Held, &JobStatus::Running, &JobStatus::Paused]);
+        assert_eq!(busy, [&JobStatus::Queued, &JobStatus::Running, &JobStatus::Paused]);
+    }
+
+    #[test]
+    fn a_job_without_a_name_is_named_after_its_sources() {
+        use crate::i18n::Lang;
+        let one = vec![r"C:\Photos\".to_string()];
+        let four: Vec<String> = [r"C:\Photos", r"C:\a.txt", "C:/b", r"\\nas\c"].map(String::from).to_vec();
+        assert_eq!(sources_title_in(Lang::En, &one), "Photos");
+        assert_eq!(sources_title_in(Lang::En, &four), "Photos and 3 more");
+        assert_eq!(sources_title_in(Lang::It, &four), "Photos e altri 3");
+        assert_eq!(sources_title_in(Lang::En, &[]), "");
+    }
 
     #[test]
     fn display_path_strips_long_prefix() {

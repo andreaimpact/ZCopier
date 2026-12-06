@@ -361,11 +361,38 @@ impl Queue {
         let Some(pos) = st.jobs.iter().position(|j| j.id == id && !j.removed) else {
             return false;
         };
+        if !st.jobs[pos].status.actions(0).contains(&JobAction::Move) {
+            return false;
+        }
         let job = st.jobs.remove(pos);
         let index = index.min(st.jobs.len());
         st.jobs.insert(index, job);
         self.changed(st);
         true
+    }
+
+    /// Does what the user asked to a job, if [`JobStatus::actions`] allows it
+    /// in the job's state; otherwise does nothing and returns false. Actions
+    /// that need more than an id ([`JobAction::Move`], [`JobAction::MoveFile`],
+    /// [`JobAction::Conflict`], [`JobAction::Rename`]) have their own methods,
+    /// and [`JobAction::Open`] is the UI's: here they return false.
+    pub fn act(&self, id: u64, action: JobAction) -> bool {
+        let allowed = {
+            let mut st = self.lock();
+            let Some(job) = st.find(id) else { return false };
+            job.status.actions(job.progress.files_done.load(std::sync::atomic::Ordering::Relaxed)).contains(&action)
+        };
+        if !allowed {
+            return false;
+        }
+        match action {
+            JobAction::Pause | JobAction::Hold => self.pause(id),
+            JobAction::Resume => self.resume(id),
+            JobAction::Cancel => self.cancel(id),
+            JobAction::Remove => self.remove(id),
+            JobAction::Retry => self.retry(id),
+            JobAction::Move | JobAction::MoveFile | JobAction::Conflict | JobAction::Rename | JobAction::Open => false,
+        }
     }
 
     /// Pauses a running job, or holds a queued one.
@@ -576,19 +603,28 @@ impl Queue {
                 } else {
                     None
                 };
+                let sources: Vec<String> = j.spec.sources.iter().map(|s| display_path(s)).collect();
+                let default_title =
+                    if j.spec.name.is_empty() { sources_title(&sources) } else { j.spec.name.clone() };
+                let title = if j.name.is_empty() { default_title.clone() } else { j.name.clone() };
+                let files_done = p.files_done.load(std::sync::atomic::Ordering::Relaxed);
                 JobView {
                     id: j.id,
                     name: j.name.clone(),
                     default_name: j.spec.name.clone(),
+                    title,
+                    default_title,
                     kind: j.spec.kind,
-                    sources: j.spec.sources.iter().map(|s| display_path(s)).collect(),
+                    sources,
                     dest: display_path(&j.spec.dest),
                     conflict: j.spec.conflict,
                     status: j.status,
+                    finished: j.status.is_finished(),
+                    actions: j.status.actions(files_done),
                     phase: p.phase(),
                     total_files: p.total_files.load(std::sync::atomic::Ordering::Relaxed),
                     total_bytes,
-                    files_done: p.files_done.load(std::sync::atomic::Ordering::Relaxed),
+                    files_done,
                     bytes_done,
                     files_skipped: p.files_skipped.load(std::sync::atomic::Ordering::Relaxed),
                     current: p.current(),
@@ -628,6 +664,8 @@ impl Queue {
             version: st.version,
             paused,
             max_parallel: st.max_parallel,
+            counts: QueueCounts::of(&jobs),
+            current: current_job(&jobs),
             jobs,
             overall: if any_active && total > 0 { Some(done as f64 / total as f64) } else if any_active { Some(0.0) } else { None },
         }
@@ -831,23 +869,126 @@ mod tests {
         assert!(!q.has_pending_work());
     }
 
+    /// A queue holding one job in the given state, and the job's id. The job
+    /// copies slowly, so a running one stays running for the test.
+    fn job_in(want: JobStatus) -> (Queue, u64) {
+        let slow = Fake { steps: 500, fail_on: None };
+        match want {
+            JobStatus::Running | JobStatus::Paused => {
+                let q = Queue::new(slow);
+                let a = q.add(spec("a"));
+                wait_for(&q, a, JobStatus::Running);
+                if want == JobStatus::Paused {
+                    assert!(q.pause(a));
+                }
+                (q, a)
+            }
+            JobStatus::Queued | JobStatus::Held | JobStatus::Cancelled => {
+                let q = Queue::new(slow);
+                let a = q.add(spec("a"));
+                wait_for(&q, a, JobStatus::Running);
+                let b = q.add(spec("b"));
+                match want {
+                    JobStatus::Held => assert!(q.pause(b)),
+                    JobStatus::Cancelled => assert!(q.cancel(b)),
+                    _ => {}
+                }
+                (q, b)
+            }
+            JobStatus::Done | JobStatus::Failed => {
+                let q = Queue::new(Fake { steps: 1, fail_on: Some("failed") });
+                let a = q.add(spec(if want == JobStatus::Failed { "failed" } else { "a" }));
+                wait_for(&q, a, want);
+                (q, a)
+            }
+        }
+    }
+
+    #[test]
+    fn act_does_exactly_what_the_snapshot_offers() {
+        use JobAction::*;
+        let statuses = [
+            JobStatus::Queued,
+            JobStatus::Held,
+            JobStatus::Running,
+            JobStatus::Paused,
+            JobStatus::Done,
+            JobStatus::Failed,
+            JobStatus::Cancelled,
+        ];
+        for status in statuses {
+            for action in [Pause, Hold, Resume, Retry, Cancel, Remove] {
+                let (q, id) = job_in(status);
+                let offered = q.snapshot().jobs.iter().find(|j| j.id == id).unwrap().actions.contains(&action);
+                assert_eq!(q.act(id, action), offered, "{action:?} on a {status:?} job");
+                q.shutdown();
+            }
+        }
+        let (q, id) = job_in(JobStatus::Queued);
+        assert!(!q.act(id, Open), "opening the folder is the UI's job");
+        assert!(!q.act(999, Remove), "no such job");
+        q.shutdown();
+        let (q, id) = job_in(JobStatus::Done);
+        assert!(!q.move_to(id, 0), "a finished job keeps its place");
+        q.shutdown();
+    }
+
+    #[test]
+    fn snapshot_counts_jobs_and_names_the_current_one() {
+        let (q, a) = job_in(JobStatus::Queued); // a running job, then `a` queued
+        let c = q.add(spec("c"));
+        assert!(q.pause(c));
+        let snap = q.snapshot();
+        let running = snap.jobs[0].id;
+        assert_eq!(snap.current, Some(running));
+        assert_eq!(
+            snap.counts,
+            QueueCounts { unfinished: 3, waiting: 2, running: 1, ..Default::default() }
+        );
+        assert!(q.pause(running));
+        assert_eq!(q.snapshot().current, Some(running), "a paused job is still the current one");
+        assert!(q.cancel(a));
+        let counts = q.snapshot().counts;
+        assert_eq!((counts.unfinished, counts.waiting, counts.paused, counts.cancelled), (2, 1, 1, 1));
+        assert_eq!(counts.finished, 1);
+        q.shutdown();
+    }
+
+    #[test]
+    fn snapshot_titles_follow_name_then_preset_then_sources() {
+        let q = Queue::new(Fake { steps: 1, fail_on: None });
+        q.pause_all();
+        let two = JobSpec { sources: vec![PathBuf::from(r"C:\x\Photos"), PathBuf::from(r"C:\y.txt")], ..spec("a") };
+        let a = q.add(two.clone());
+        let b = q.add(JobSpec { name: "To the NAS".into(), ..two });
+        assert!(q.rename(b, "Holiday"));
+        let title = |id| q.snapshot().jobs.into_iter().find(|j| j.id == id).unwrap().title;
+        // Either language: another test may switch it meanwhile.
+        assert!(["Photos and 1 more", "Photos e altri 1"].contains(&title(a).as_str()), "{}", title(a));
+        assert_eq!(title(b), "Holiday");
+        assert_eq!(q.snapshot().jobs[1].default_title, "To the NAS", "what clearing the name gives back");
+        assert!(q.rename(b, ""));
+        assert_eq!(title(b), "To the NAS");
+        q.shutdown();
+    }
+
     #[test]
     fn rename_in_any_state_and_back_to_the_default() {
         let q = Queue::new(Fake { steps: 10, fail_on: None });
         let a = q.add(JobSpec { name: "Photos to NAS".into(), ..spec("a") });
         let job = |id| q.snapshot().jobs.into_iter().find(|j| j.id == id).unwrap();
-        assert_eq!(job(a).label(), Some("Photos to NAS"));
+        assert_eq!(job(a).title.as_str(), "Photos to NAS");
         wait_for(&q, a, JobStatus::Running);
         assert!(q.rename(a, "  Holiday\n photos  "));
-        assert_eq!((job(a).name.as_str(), job(a).label()), ("Holiday photos", Some("Holiday photos")));
+        assert_eq!((job(a).name.as_str(), job(a).title.as_str()), ("Holiday photos", "Holiday photos"));
         wait_for(&q, a, JobStatus::Done);
         assert!(q.rename(a, "Holiday 2026"));
-        assert_eq!(job(a).label(), Some("Holiday 2026"));
+        assert_eq!(job(a).title.as_str(), "Holiday 2026");
         // Clearing the name puts back the preset's.
         assert!(q.rename(a, "   "));
-        assert_eq!((job(a).name.as_str(), job(a).label()), ("", Some("Photos to NAS")));
+        assert_eq!((job(a).name.as_str(), job(a).title.as_str()), ("", "Photos to NAS"));
         let b = q.add(spec("b"));
-        assert_eq!(job(b).label(), None);
+        assert_eq!(job(b).title, "src", "no name: named after its sources");
         assert!(!q.rename(999, "x"));
         assert_eq!(clean_name(&"x".repeat(500)).chars().count(), NAME_MAX);
     }

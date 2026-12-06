@@ -22,7 +22,7 @@ use tauri_plugin_dialog::DialogExt;
 use zcopier_core::i18n::{self, tr};
 use zcopier_core::jobfile::{parse_args, JobRequest};
 use zcopier_core::presets::Preset;
-use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobKind, JobSpec, JobStatus, Position, QueueView};
+use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobAction, JobKind, JobSpec, JobStatus, Position, QueueView};
 use zcopier_core::queue::{Executor, Queue};
 
 use finish::FinishAction;
@@ -259,16 +259,8 @@ fn add_job(
 }
 
 #[tauri::command]
-fn job_action(state: tauri::State<AppState>, id: u64, action: String) -> bool {
-    let q = &state.queue;
-    match action.as_str() {
-        "pause" => q.pause(id),
-        "resume" => q.resume(id),
-        "cancel" => q.cancel(id),
-        "remove" => q.remove(id),
-        "retry" => q.retry(id),
-        _ => false,
-    }
+fn job_action(state: tauri::State<AppState>, id: u64, action: JobAction) -> bool {
+    state.queue.act(id, action)
 }
 
 #[tauri::command]
@@ -519,11 +511,11 @@ impl Summary {
             JobKind::Copy => tr("Copying", "Copia di"),
             JobKind::Move => tr("Moving", "Spostamento di"),
         };
-        let mut title = format!("{verb} {}", first.title());
+        let mut title = format!("{verb} {}", first.title);
         if active.len() > 1 {
             title.push_str(&format!(" (+{} job)", active.len() - 1));
         }
-        let waiting = snap.jobs.iter().filter(|j| j.status == JobStatus::Queued).count();
+        let waiting = snap.counts.waiting;
         let speed: f64 = active.iter().map(|j| j.bytes_per_sec).sum();
         let pct = (progress * 100.0).floor() as u64;
         let mut subtitle = if snap.paused || active.iter().all(|j| j.status == JobStatus::Paused) {

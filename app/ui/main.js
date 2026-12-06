@@ -76,13 +76,11 @@ function baseName(p) {
   return parts[parts.length - 1] || p;
 }
 
-function jobTitle(job) {
-  // A name the user gave it in the queue, else a preset's.
-  if (job.name) return job.name;
-  if (job.defaultName) return job.defaultName;
-  const first = baseName(job.sources[0] || "");
-  const more = job.sources.length - 1;
-  return more > 0 ? t("{first} and {n} more", { first, n: more }) : first;
+/// What the user may do with a job now. The queue decides, per state, and
+/// sends it with the job (`JobStatus::actions` in zcopier_core): the views
+/// only choose where to show it.
+function can(job, action) {
+  return !!job?.actions?.includes(action);
 }
 
 // ------------------------------------------------------------ renaming a job
@@ -95,13 +93,13 @@ let renaming = null;
 /// the field replaces.
 function startRename(job, hide) {
   if (renaming) finishRename(renaming.id === job.id);
-  const shown = jobTitle(job);
+  const shown = job.title;
   const input = document.createElement("input");
   input.type = "text";
   input.className = "rename-input";
   input.value = shown;
   input.maxLength = 120;
-  input.placeholder = jobTitle({ ...job, name: "" });
+  input.placeholder = job.defaultTitle;
   input.setAttribute("aria-label", t("Job name"));
   input.title = t("Enter to keep, Esc to go back. Leave it empty for the default name.");
   hide.hidden = true;
@@ -141,7 +139,7 @@ function fillConflictSelect(sel, value) {
 const rows = new Map(); // id -> <li>
 
 function render() {
-  sampleSpeeds(queue.jobs.some((j) => UNFINISHED.includes(j.status)));
+  sampleSpeeds(queue.counts.unfinished > 0);
   const list = $("#jobs");
   const ids = new Set(queue.jobs.map((j) => j.id));
   for (const [id, el] of rows) {
@@ -156,27 +154,24 @@ function render() {
 
   $("#empty").hidden = queue.jobs.length > 0;
 
-  const pending = queue.jobs.filter((j) => !["done", "failed", "cancelled"].includes(j.status));
-  const active = queue.jobs.filter((j) => j.status === "running");
-  const failed = queue.jobs.filter((j) => j.status === "failed").length;
+  const { unfinished: pending, running, failed } = queue.counts;
   let summary = t("No transfers in the queue");
-  if (pending.length) {
-    const speed = active.reduce((a, j) => a + j.bytesPerSec, 0);
-    summary = pending.length === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending.length });
-    if (active.length) summary += ` · ${fmtBytes(speed)}/s`;
+  if (pending) {
+    summary = pending === 1 ? t("1 job to complete") : t("{n} jobs to complete", { n: pending });
+    if (running) summary += ` · ${fmtBytes(queue.bytesPerSec)}/s`;
     if (queue.paused) summary += ` · ${t("queue paused")}`;
     if (failed) summary += ` · ${withErrors(failed)}`;
   } else if (queue.jobs.length) {
     summary = finishedSummary();
   }
   $("#summary").textContent = summary;
-  $("#summary").classList.toggle("has-errors", failed > 0 && !pending.length);
-  renderQueuePanel(pending.length > 0);
+  $("#summary").classList.toggle("has-errors", failed > 0 && !pending);
+  renderQueuePanel(pending > 0);
   if (document.body.classList.contains("compact")) renderMini();
   const pa = $("#btn-pause-all");
   setToolButton(pa, queue.paused ? "play" : "pause", queue.paused ? t("Resume queue") : t("Pause queue"));
-  pa.disabled = !pending.length && !queue.paused;
-  $("#btn-clear").disabled = !queue.jobs.some((j) => ["done", "failed", "cancelled"].includes(j.status));
+  pa.disabled = !pending && !queue.paused;
+  $("#btn-clear").disabled = !queue.counts.finished;
 }
 
 /// "1 with errors" / "2 with errors".
@@ -187,10 +182,7 @@ function withErrors(n) {
 /// What the queue says once nothing is left to do. Failed jobs are named first,
 /// so a file that wasn't copied never hides behind "finished".
 function finishedSummary() {
-  const count = (s) => queue.jobs.filter((j) => j.status === s).length;
-  const done = count("done");
-  const failed = count("failed");
-  const cancelled = count("cancelled");
+  const { done, failed, cancelled } = queue.counts;
   if (!failed && !cancelled) return t("All jobs have finished");
   const parts = [];
   if (failed) parts.push(withErrors(failed));
@@ -217,7 +209,7 @@ function renderQueuePanel(busy) {
   const p = busy ? (q.overall || 0) * 100 : 100;
   $("#overall-fill").style.width = `${p.toFixed(1)}%`;
   drawQueueBar($("#overall-fill"), !!q.paused);
-  const failed = q.jobs.some((j) => j.status === "failed");
+  const failed = q.counts.failed > 0;
   $("#q-pct").textContent = busy ? fmtPct(p) : failed ? t("With errors") : t("Complete");
   $("#q-pct").classList.toggle("has-errors", !busy && failed);
   $("#q-bytes").textContent = busy && q.totalBytes ? t(q.etaPartial ? "{done} of {total} so far" : "{done} of {total}", { done: fmtBytes(q.bytesDone), total: fmtBytes(q.totalBytes) }) : "";
@@ -408,8 +400,6 @@ document.querySelectorAll(".tb[data-icon]").forEach((b) => {
 
 // ------------------------------------------------------------ compact view
 
-const UNFINISHED = ["running", "paused", "queued", "held"];
-
 function miniButton(name, title, onclick, cls = "") {
   const b = document.createElement("button");
   b.className = `ib ${cls}`;
@@ -431,9 +421,9 @@ function kindLabel(j) {
 
 function renderMini() {
   const q = queue;
-  const pending = q.jobs.filter((j) => UNFINISHED.includes(j.status));
-  const current = q.jobs.find((j) => j.status === "running") || q.jobs.find((j) => j.status === "paused");
-  const running = q.jobs.filter((j) => j.status === "running").length;
+  const pending = q.jobs.filter((j) => !j.finished);
+  const current = q.jobs.find((j) => j.id === q.current);
+  const running = q.counts.running;
 
   const failedJobs = q.jobs.filter((j) => j.status === "failed");
   $("#mini-sum").textContent = pending.length
@@ -465,7 +455,7 @@ function renderMini() {
     const k = $("#mini-job-kind");
     k.textContent = kindLabel(j);
     k.classList.toggle("move", j.kind === "move");
-    $("#mini-job-title").textContent = jobTitle(j);
+    $("#mini-job-title").textContent = j.title;
     $("#mini-job-title").title = `${j.sources.join("\n")}\n→ ${j.dest}`;
     $("#mini-job-lead").textContent = j.question ? t("Waiting for an answer") : j.status === "running" && j.phase === "copying" && j.etaSecs != null ? t("{time} left", { time: fmtTime(j.etaSecs) }) : "";
     const scanning = j.phase === "scanning";
@@ -483,8 +473,10 @@ function renderMini() {
     $("#mini-file-meta").textContent = fm.join(" · ");
     $("#mini-file-meta").title = j.current || "";
     const pb = $("#mini-job-pause");
-    setIcon(pb, j.status === "paused" ? "play" : "pause", j.status === "paused" ? t("Resume") : t("Pause"));
-    pb.onclick = () => invoke("job_action", { id: j.id, action: j.status === "paused" ? "resume" : "pause" }).then(refresh);
+    const resume = can(j, "resume");
+    pb.hidden = !resume && !can(j, "pause");
+    setIcon(pb, resume ? "play" : "pause", resume ? t("Resume") : t("Pause"));
+    pb.onclick = () => invoke("job_action", { id: j.id, action: resume ? "resume" : "pause" }).then(refresh);
     $("#mini-job-cancel").onclick = () => confirmCancel(j, "cancel");
     $("#mini-job-title").ondblclick = () => startRename(j, $("#mini-job-title"));
   }
@@ -517,11 +509,11 @@ function renderMini() {
   list.hidden = !miniOpen.list || shown.length === 0;
 
   const isOpen = (j) => miniOpen.jobs.has(j.id) ? miniOpen.jobs.get(j.id) : j === current;
-  const key = JSON.stringify(shown.map((j) => [j.id, jobTitle(j), j.status, j.question ? 1 : 0, isOpen(j), j.filesWaiting, (j.pendingFiles || []).slice(0, MINI_FILES).map((f) => f.index).join(), isOpen(j) ? j.current : "", j.failureCount]));
+  const key = JSON.stringify(shown.map((j) => [j.id, j.title, j.status, j.question ? 1 : 0, isOpen(j), j.filesWaiting, (j.pendingFiles || []).slice(0, MINI_FILES).map((f) => f.index).join(), isOpen(j) ? j.current : "", j.failureCount]));
   // Not while a name is being typed in the list.
   if (list.dataset.key !== key && !(renaming && list.contains(renaming.input))) {
     list.dataset.key = key;
-    const waiting = shown.filter((j) => j.status !== "failed" && j !== current);
+    const waiting = shown.filter((j) => can(j, "move") && j !== current);
     list.replaceChildren(...shown.map((j) => miniJobItem(j, j === current, isOpen(j), waiting.indexOf(j), waiting.length)));
   }
   // Only the percentage of the file being copied changes between rebuilds.
@@ -576,7 +568,7 @@ function miniJobItem(j, isCurrent, open, index, count) {
   k.textContent = kindLabel(j);
   const tx = document.createElement("span");
   tx.className = "t";
-  tx.textContent = `${jobTitle(j)} → ${j.dest}`;
+  tx.textContent = `${j.title} → ${j.dest}`;
   tx.title = `${j.sources.join("\n")}\n→ ${j.dest}`;
   const st = document.createElement("span");
   st.className = "st";
@@ -590,18 +582,20 @@ function miniJobItem(j, isCurrent, open, index, count) {
   row.append(miniButton("edit", t("Rename"), () => startRename(j, toggle), "b-rename"));
 
   const act = (a) => () => invoke("job_action", { id: j.id, action: a }).then(refresh);
-  if (j.status === "failed") {
+  if (can(j, "retry")) {
     row.append(miniButton("retry", t("Queue again"), act("retry")), miniButton("remove", t("Remove from the list"), act("remove")));
   } else if (!isCurrent) {
-    const up = miniButton("up", t("Move up"), () => moveBy(j.id, -1));
-    up.disabled = index <= 0;
-    const down = miniButton("down", t("Move down"), () => moveBy(j.id, 1));
-    down.disabled = index === count - 1;
-    const hold = j.status === "queued" || j.status === "running"
-      ? miniButton("pause", j.status === "queued" ? t("Hold (don't start)") : t("Pause"), act("pause"))
-      : miniButton("play", t("Resume"), act("resume"));
-    const rm = miniButton("remove", t("Cancel and remove from the list"), () => confirmCancel(j, "remove"), "danger");
-    row.append(up, down, hold, rm);
+    if (can(j, "move")) {
+      const up = miniButton("up", t("Move up"), () => moveBy(j.id, -1));
+      up.disabled = index <= 0;
+      const down = miniButton("down", t("Move down"), () => moveBy(j.id, 1));
+      down.disabled = index === count - 1;
+      row.append(up, down);
+    }
+    if (can(j, "hold")) row.append(miniButton("pause", t("Hold (don't start)"), act("hold")));
+    else if (can(j, "pause")) row.append(miniButton("pause", t("Pause"), act("pause")));
+    else if (can(j, "resume")) row.append(miniButton("play", t("Resume"), act("resume")));
+    row.append(miniButton("remove", t("Cancel and remove from the list"), () => confirmCancel(j, "remove"), "danger"));
   }
   li.append(row);
   if (!open) return li;
@@ -670,7 +664,7 @@ function createRow(id) {
   el.dataset.id = id;
   el.querySelectorAll("[data-icon]").forEach((b) => { b.innerHTML = icon(b.dataset.icon); });
   const act = (a) => () => invoke("job_action", { id, action: a }).then(refresh);
-  el.querySelector(".b-pause").onclick = act("pause");
+  el.querySelector(".b-pause").onclick = () => act(can(job(), "hold") ? "hold" : "pause")();
   el.querySelector(".b-resume").onclick = act("resume");
   const job = () => queue.jobs.find((j) => j.id === id);
   el.querySelector(".b-cancel").onclick = () => confirmCancel(job(), "cancel");
@@ -737,12 +731,12 @@ function moveBy(id, delta) {
 
 function updateRow(el, job, index) {
   const s = job.status;
-  const finished = ["done", "failed", "cancelled"].includes(s);
+  const finished = job.finished;
   el.className = `job ${s}${finished ? " finished" : ""}${s === "running" && job.phase === "scanning" ? " scanning" : ""}`;
   el.querySelector(".kind").textContent = job.kind === "move" ? t("Move") : t("Copy");
   el.querySelector(".kind").classList.toggle("move", job.kind === "move");
   const title = el.querySelector(".title");
-  title.textContent = jobTitle(job);
+  title.textContent = job.title;
   title.title = `${job.sources.join("\n")}\n\n${t("Double-click to rename")}`;
   const chip = el.querySelector(".chip");
   chip.className = `chip ${s}`;
@@ -839,20 +833,21 @@ function updateRow(el, job, index) {
   }
 
   const sel = el.querySelector(".conflict");
-  const editable = s === "queued" || s === "held";
+  const editable = can(job, "conflict");
   sel.hidden = !editable;
   if (document.activeElement !== sel) fillConflictSelect(sel, job.conflict);
 
   const show = (cls, on) => { el.querySelector(cls).hidden = !on; };
-  show(".b-pause", s === "running" || s === "queued");
-  el.querySelector(".b-pause").textContent = s === "queued" ? t("Hold") : t("Pause");
-  el.querySelector(".b-pause").title = s === "queued" ? t("Don't start until resumed") : t("Pause");
-  show(".b-resume", s === "paused" || s === "held");
-  show(".b-retry", s === "failed" || s === "cancelled");
-  show(".b-open", s === "done" || (s === "failed" && job.filesDone > 0));
-  show(".b-cancel", !finished);
-  show(".b-up", !finished);
-  show(".b-down", !finished);
+  const hold = can(job, "hold");
+  show(".b-pause", hold || can(job, "pause"));
+  el.querySelector(".b-pause").textContent = hold ? t("Hold") : t("Pause");
+  el.querySelector(".b-pause").title = hold ? t("Don't start until resumed") : t("Pause");
+  show(".b-resume", can(job, "resume"));
+  show(".b-retry", can(job, "retry"));
+  show(".b-open", can(job, "open"));
+  show(".b-cancel", can(job, "cancel"));
+  show(".b-up", can(job, "move"));
+  show(".b-down", can(job, "move"));
   el.querySelector(".b-up").disabled = index === 0;
   el.querySelector(".b-down").disabled = index === queue.jobs.length - 1;
   setIcon(el.querySelector(".b-remove"), "remove", finished ? t("Remove from the list") : t("Cancel and remove from the list"));
@@ -890,7 +885,7 @@ function showQuestion() {
   const q = job.question;
   askingId = job.id;
   dlg.dataset.dest = q.dest;
-  dlg.querySelector(".ask-job").textContent = `${job.kind === "move" ? t("Move") : t("Copy")}: ${jobTitle(job)} → ${job.dest}`;
+  dlg.querySelector(".ask-job").textContent = `${job.kind === "move" ? t("Move") : t("Copy")}: ${job.title} → ${job.dest}`;
   dlg.querySelector(".ask-name").textContent = baseName(q.dest);
   dlg.querySelector(".ask-dir").textContent = dirName(q.dest);
   const newer = q.srcModified != null && q.destModified != null ? (q.srcModified > q.destModified ? ` (${t("newer")})` : q.srcModified < q.destModified ? ` (${t("older")})` : "") : "";
@@ -937,7 +932,7 @@ function confirmCancel(job, action) {
   const dlg = $("#dlg-cancel");
   const remove = action === "remove";
   $("#cancel-title").textContent = remove ? t("Cancel and remove this job?") : t("Cancel this job?");
-  dlg.querySelector(".cancel-job").textContent = `${job.kind === "move" ? t("Move") : t("Copy")}: ${jobTitle(job)} → ${job.dest}`;
+  dlg.querySelector(".cancel-job").textContent = `${job.kind === "move" ? t("Move") : t("Copy")}: ${job.title} → ${job.dest}`;
   let body;
   if (job.phase === "cleaning") body = t("The copy is complete and the originals are being deleted from the source. Cancelling now doesn't bring them back.");
   else if (job.kind === "move") body = t("Nothing is deleted from the source: the originals are only deleted when the whole job has finished. Files already copied stay in {dest}.", { dest: job.dest });
@@ -1584,7 +1579,10 @@ function fakeQueue() {
   }
   fakeSim.at = performance.now();
   const q = fakeQueueStatic();
-  for (const job of q.jobs) job.name = fakeSim.names?.[job.id] || "";
+  for (const job of q.jobs) {
+    job.name = fakeSim.names?.[job.id] || "";
+    job.title = job.name || job.defaultTitle;
+  }
   q.jobs[1].defaultName = "Move to 2026"; // started from a preset
   const j = q.jobs[0];
   j.bytesDone = q.bytesDone = fakeSim.done;
@@ -1627,11 +1625,13 @@ function fakeInvoke(cmd, args) {
 
 function fakeQueueStatic() {
   return {
-    version: 1, paused: false, maxParallel: 1, overall: 0.42, totalBytes: 7.3e9, bytesDone: 3.1e9, bytesPerSec: 412e6, etaSecs: 11, etaPartial: true, elapsedSecs: 83,
+    version: 1, paused: false, maxParallel: 1, current: 1,
+    counts: { unfinished: 2, waiting: 1, running: 1, paused: 0, done: 0, failed: 1, cancelled: 0, finished: 1 },
+    overall: 0.42, totalBytes: 7.3e9, bytesDone: 3.1e9, bytesPerSec: 412e6, etaSecs: 11, etaPartial: true, elapsedSecs: 83,
     jobs: [
-      { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", currentBytes: 31e6, currentSize: 48e6, elapsedSecs: 83, bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
-      { id: 2, kind: "move", sources: ["D:\\Download\\Ubuntu-26.04.iso", "D:\\Download\\Win11_24H2.iso", "D:\\Download\\driver"], dest: "F:\\Archivio", conflict: "ask", status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
-      { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", elapsedSecs: 4, bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
+      { id: 1, kind: "copy", sources: ["C:\\Foto\\Vacanze 2026", "C:\\Foto\\Natale"], dest: "E:\\Backup\\Foto", conflict: "rename", defaultTitle: "Vacanze 2026 and 1 more", finished: false, actions: ["pause", "cancel", "move", "move-file", "rename", "remove"], status: "running", phase: "copying", totalFiles: 1840, totalBytes: 7.2e9, filesDone: 790, bytesDone: 3.1e9, filesSkipped: 0, current: "C:\\Foto\\Vacanze 2026\\IMG_2231.CR3", currentBytes: 31e6, currentSize: 48e6, elapsedSecs: 83, bytesPerSec: 412e6, etaSecs: 10, failures: [], failureCount: 0 },
+      { id: 2, kind: "move", sources: ["D:\\Download\\Ubuntu-26.04.iso", "D:\\Download\\Win11_24H2.iso", "D:\\Download\\driver"], dest: "F:\\Archivio", conflict: "ask", defaultTitle: "Move to 2026", finished: false, actions: ["hold", "cancel", "move", "conflict", "rename", "remove"], status: "queued", phase: "waiting", totalFiles: 0, totalBytes: 0, filesDone: 0, bytesDone: 0, filesSkipped: 0, current: "", bytesPerSec: 0, etaSecs: null, failures: [], failureCount: 0 },
+      { id: 3, kind: "copy", sources: ["C:\\Progetti"], dest: "\\\\nas\\condivisa", conflict: "rename", defaultTitle: "Progetti", finished: true, actions: ["retry", "open", "rename", "remove"], status: "failed", phase: "finished", totalFiles: 12, totalBytes: 4e6, filesDone: 12, bytesDone: 4e6, filesSkipped: 1, current: "", elapsedSecs: 4, bytesPerSec: 0, etaSecs: null, failures: [{ path: "C:\\Progetti\\db.lock", error: "Il file è in uso da un altro processo." }], failureCount: 1 },
     ],
   };
 }
