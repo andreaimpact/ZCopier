@@ -1,0 +1,11 @@
+# Keeps the GitHub Actions pinned by commit SHA in .github/workflows up to date.
+# Rust dependency vulnerabilities come from Dependabot alerts (repository settings).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

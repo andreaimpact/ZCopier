@@ -35,12 +35,14 @@ jobs:
         contains(github.event.pull_request.labels.*.name, 'release:major')))
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           fetch-depth: 0
 
-      - uses: Swatinem/rust-cache@v2
+      # No build cache here: a pull request from a fork can write cache entries that
+      # this job would restore, and this job holds a write token and builds the
+      # installer that users download. A clean build is slower but cannot be poisoned.
 
       - name: Choose the version
         id: ver
@@ -105,13 +107,13 @@ jobs:
       - name: Build release
         run: cargo build --release --workspace
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
 
       - name: Build installer (NSIS)
         working-directory: app/src-tauri
-        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config tauri.installer.conf.json
+        run: npx --yes @tauri-apps/cli@2.13.0 build --bundles nsis --config tauri.installer.conf.json
 
       - name: Package portable zip
         shell: pwsh
