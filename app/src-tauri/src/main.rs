@@ -3,6 +3,8 @@
 
 mod chart;
 mod finish;
+mod observer;
+mod settings;
 mod shell;
 #[cfg(windows)]
 mod thumb;
@@ -14,58 +16,16 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use zcopier_core::i18n::{self, tr};
 use zcopier_core::jobfile::{parse_args, JobRequest};
-use zcopier_core::presets::Preset;
-use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobAction, JobKind, JobSpec, JobStatus, Position, QueueView};
+use zcopier_core::model::{ConflictAnswer, ConflictPolicy, JobAction, JobKind, JobSpec, Position, QueueView};
 use zcopier_core::queue::{Executor, Queue};
 
-use finish::FinishAction;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct Settings {
-    default_conflict: ConflictPolicy,
-    max_parallel: usize,
-    /// Closing the window hides it in the notification area instead of quitting.
-    close_to_tray: bool,
-    /// Jobs on disks no running job uses start right away, in parallel.
-    parallel_by_disk: bool,
-    /// The small window: whole-queue bar, current job, collapsible queue.
-    compact: bool,
-    /// Always open in the compact view, whatever view was used last.
-    start_compact: bool,
-    /// Look for a new Zcopier release when the app starts.
-    check_updates: bool,
-    /// Interface language: "auto" (Windows display language), "en" or "it".
-    language: String,
-    /// Colors: "auto" (follows Windows), "light" or "dark".
-    theme: String,
-    /// Draw the transfer speed as a graph behind the progress bars.
-    speed_graph: bool,
-    /// How the whole-queue bar looks: "graph" (speed graph, when `speed_graph`
-    /// is on) or "bar" (a plain, thick bar).
-    queue_bar: String,
-    /// What to do when a copy starts (a job runs while the queue was idle).
-    on_start: FinishAction,
-    /// What to do when the queue has finished its work.
-    on_finish: FinishAction,
-    /// The same when some files could not be transferred ("nothing" counts as "notify").
-    on_finish_errors: FinishAction,
-    /// Saved jobs shown in the File Explorer menu (Settings → Presets).
-    presets: Vec<Preset>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings { default_conflict: ConflictPolicy::Ask, max_parallel: 1, close_to_tray: true, parallel_by_disk: false, compact: false, start_compact: false, check_updates: true, language: "auto".into(), theme: "auto".into(), speed_graph: true, queue_bar: "graph".into(), on_start: FinishAction::Notify, on_finish: FinishAction::Notify, on_finish_errors: FinishAction::Open, presets: Vec::new() }
-    }
-}
+use settings::Settings;
 
 const TRAY_ID: &str = "zcopier-tray";
 
@@ -83,6 +43,14 @@ struct AppState {
 impl AppState {
     fn settings(&self) -> Settings {
         self.settings.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// What the observer follows: Settings → When the copy starts / finishes.
+    fn choices(&self) -> observer::Choices {
+        let d = Settings::default();
+        let s = self.settings.lock();
+        let s = s.as_deref().unwrap_or(&d);
+        observer::Choices { on_start: s.on_start, on_finish: s.on_finish, on_finish_errors: s.on_finish_errors }
     }
 }
 
@@ -343,22 +311,14 @@ fn set_compact_window(window: tauri::WebviewWindow, state: tauri::State<AppState
 
 #[tauri::command]
 fn set_settings(state: tauri::State<AppState>, settings: Settings) -> CmdResult<()> {
-    state.queue.set_max_parallel(settings.max_parallel);
-    state.queue.set_parallel_by_disk(settings.parallel_by_disk);
-    i18n::set(i18n::resolve(&settings.language));
-    shell::set_language(&settings.language);
-    shell::set_presets(&settings.presets);
+    settings.apply(&state.queue);
     if let Ok(mut s) = state.settings.lock() {
         *s = settings.clone();
     }
-    if let Some(path) = &state.settings_path {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-        std::fs::write(path, json).map_err(|e| format!("{}: {e}", tr("could not save the settings", "impossibile salvare le impostazioni")))?;
+    match &state.settings_path {
+        Some(path) => settings.save(path),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -473,103 +433,11 @@ fn quit(app: tauri::AppHandle) {
 
 // ---------------------------------------------------------------- tray / thumbnail text
 
-/// What the tray tooltip and the taskbar thumbnail say about active work.
-struct Summary {
-    title: String,
-    subtitle: String,
-    progress: f64,
-    speed: f64,
-}
-
-fn human_bytes(n: f64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = n;
-    let mut i = 0;
-    while v >= 1024.0 && i < units.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    let s = if v < 10.0 && i > 0 { format!("{v:.1}") } else { format!("{v:.0}") };
-    let s = if i18n::get() == i18n::Lang::It { s.replace('.', ",") } else { s };
-    format!("{s} {}", units[i])
-}
-
-fn human_time(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs} s"),
-        60..=3599 => format!("{} min", secs.div_ceil(60)),
-        _ => format!("{} h {:02} min", secs / 3600, (secs % 3600) / 60),
-    }
-}
-
-impl Summary {
-    fn of(snap: &QueueView) -> Option<Summary> {
-        let progress = snap.overall?;
-        let active: Vec<_> = snap.jobs.iter().filter(|j| j.status.is_active()).collect();
-        let first = active.first()?;
-        let verb = match first.kind {
-            JobKind::Copy => tr("Copying", "Copia di"),
-            JobKind::Move => tr("Moving", "Spostamento di"),
-        };
-        let mut title = format!("{verb} {}", first.title);
-        if active.len() > 1 {
-            title.push_str(&format!(" (+{} job)", active.len() - 1));
-        }
-        let waiting = snap.counts.waiting;
-        let speed: f64 = active.iter().map(|j| j.bytes_per_sec).sum();
-        let pct = (progress * 100.0).floor() as u64;
-        let mut subtitle = if snap.paused || active.iter().all(|j| j.status == JobStatus::Paused) {
-            format!("{} · {pct}%", tr("Paused", "In pausa"))
-        } else {
-            let mut s = format!("{pct}% · {}/s", human_bytes(speed));
-            if let Some(eta) = first.eta_secs {
-                s.push_str(&format!(" · {} {}", human_time(eta), tr("left", "rimanenti")));
-            }
-            s
-        };
-        if waiting > 0 {
-            subtitle.push_str(&format!(" · {waiting} {}", tr("queued", "in coda")));
-        }
-        Some(Summary { title, subtitle, progress, speed })
-    }
-}
-
 /// True when the Zcopier window is on screen and has the focus.
 fn window_in_foreground(app: &tauri::AppHandle) -> bool {
     app.get_webview_window("main")
         .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false))
         .unwrap_or(false)
-}
-
-/// Title and text of the notification shown when a copy starts.
-fn start_message(r: &finish::StartReport) -> (String, String) {
-    let title = if r.all_moves { tr("Move started", "Spostamento avviato") } else { tr("Copy started", "Copia avviata") };
-    let items = if r.items == 1 { tr("1 item", "1 elemento").to_string() } else { format!("{} {}", r.items, tr("items", "elementi")) };
-    let dest = match r.dests.as_slice() {
-        [one] => one.clone(),
-        many => format!("{} {}", many.len(), tr("destinations", "destinazioni")),
-    };
-    let text = match &r.name {
-        Some(name) => format!("{name}\n{items} → {dest}"),
-        None => format!("{} job · {items} → {dest}", r.jobs),
-    };
-    (title.to_string(), text)
-}
-
-/// Opens the window or shows a notification, as chosen in Settings → When
-/// the copy starts.
-fn on_copy_started(app: &tauri::AppHandle, report: &finish::StartReport) {
-    match app.state::<AppState>().settings().on_start {
-        FinishAction::Open => {
-            let h = app.clone();
-            let _ = app.run_on_main_thread(move || bring_to_front(&h));
-        }
-        FinishAction::Notify if !window_in_foreground(app) => {
-            let (title, text) = start_message(report);
-            show_notification(app, title, text, false);
-        }
-        _ => {}
-    }
 }
 
 /// A notification from the notification area icon.
@@ -582,39 +450,53 @@ fn show_notification(app: &tauri::AppHandle, title: String, text: String, warnin
     let _ = (app, title, text, warning);
 }
 
-/// Title and text of the notification shown when a copy finishes.
-fn finish_message(r: &finish::Report) -> (String, String) {
-    let mut done = format!(
-        "{} job · {} {} · {}",
-        r.jobs,
-        r.files,
-        tr("files transferred", "file trasferiti"),
-        human_bytes(r.bytes as f64)
-    );
-    if let Some(name) = &r.name {
-        done = format!("{name}\n{done}");
-    }
-    if r.failed_jobs > 0 {
-        let failed = format!("{} {}", r.failed_files, tr("files could not be transferred", "file non trasferiti"));
-        (tr("Copy finished with errors", "Copia terminata con errori").to_string(), format!("{failed}\n{done}"))
-    } else {
-        (tr("Copy finished", "Copia terminata").to_string(), done)
-    }
-}
-
-/// Opens the window or shows a notification, as chosen in Settings.
-fn on_copy_finished(app: &tauri::AppHandle, report: &finish::Report) {
-    let settings = app.state::<AppState>().settings();
-    match FinishAction::effective(settings.on_finish, settings.on_finish_errors, report) {
-        FinishAction::Open => {
+/// Does what the observer asked for.
+fn carry_out(
+    app: &tauri::AppHandle,
+    effect: observer::Effect,
+    snap: &QueueView,
+    open_i: &MenuItem<tauri::Wry>,
+    pause_i: &MenuItem<tauri::Wry>,
+    quit_i: &MenuItem<tauri::Wry>,
+) {
+    use observer::Effect;
+    match effect {
+        Effect::Emit => {
+            let _ = app.emit("queue", snap);
+        }
+        Effect::Taskbar(progress) => {
+            if let Some(w) = app.get_webview_window("main") {
+                use tauri::window::{ProgressBarState, ProgressBarStatus};
+                let state = match progress {
+                    Some((pct, paused)) => ProgressBarState {
+                        status: Some(if paused { ProgressBarStatus::Paused } else { ProgressBarStatus::Normal }),
+                        progress: Some(pct),
+                    },
+                    None => ProgressBarState { status: Some(ProgressBarStatus::None), progress: None },
+                };
+                let _ = w.set_progress_bar(state);
+            }
+        }
+        Effect::BringToFront => {
             let h = app.clone();
             let _ = app.run_on_main_thread(move || bring_to_front(&h));
         }
-        FinishAction::Notify if !window_in_foreground(app) => {
-            let (title, text) = finish_message(report);
-            show_notification(app, title, text, report.failed_jobs > 0);
+        Effect::Notify { title, text, warning } => {
+            if !window_in_foreground(app) {
+                show_notification(app, title, text, warning);
+            }
         }
-        _ => {}
+        Effect::TrayMenu { open, pause, quit } => {
+            let _ = open_i.set_text(open);
+            let _ = pause_i.set_text(pause);
+            let _ = quit_i.set_text(quit);
+        }
+        Effect::Tooltip(tip) => {
+            if let Some(t) = app.tray_by_id(TRAY_ID) {
+                let _ = t.set_tooltip(Some(tip.as_str()));
+            }
+        }
+        Effect::Chart(data) => publish_chart(app, data),
     }
 }
 
@@ -637,17 +519,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let settings_path = app.path().app_config_dir().ok().map(|d| d.join("settings.json"));
-            let settings: Settings = settings_path
-                .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or_default();
+            let settings = Settings::load(settings_path.as_deref());
             let queue = Queue::new(make_executor());
-            queue.set_max_parallel(settings.max_parallel);
-            queue.set_parallel_by_disk(settings.parallel_by_disk);
-            i18n::set(i18n::resolve(&settings.language));
-            shell::set_language(&settings.language);
-            shell::set_presets(&settings.presets);
+            settings.apply(&queue);
             app.manage(AppState {
                 queue: queue.clone(),
                 settings: Mutex::new(settings),
@@ -696,103 +570,17 @@ fn main() {
                 }
             }
 
-            // Push queue snapshots to the UI, the taskbar button and the tray.
+            // Every 250 ms the observer looks at the queue and says what to
+            // do outside the web page; this loop only carries it out.
             let handle = app.handle().clone();
             thread::spawn(move || {
-                let mut last_version = u64::MAX;
-                let mut last_overall: Option<f64> = None;
-                let mut last_tip = String::new();
-                let mut last_paused = None;
-                let mut last_lang = i18n::get();
-                let mut samples: Vec<chart::Sample> = Vec::new();
-                let mut tick = 0u64;
-                let mut asked = false;
-                let mut finished = finish::Tracker::default();
-                let mut starts = finish::StartTracker::default();
+                let mut observer = observer::Observer::default();
                 loop {
                     thread::sleep(Duration::from_millis(250));
-                    tick += 1;
                     let snap = queue.snapshot();
-                    let active = snap.overall.is_some();
-                    if snap.version != last_version || active {
-                        last_version = snap.version;
-                        let _ = handle.emit("queue", &snap);
-                    }
-                    if snap.overall != last_overall {
-                        last_overall = snap.overall;
-                        if let Some(w) = handle.get_webview_window("main") {
-                            use tauri::window::{ProgressBarState, ProgressBarStatus};
-                            let state = match snap.overall {
-                                Some(p) => ProgressBarState {
-                                    status: Some(if snap.paused { ProgressBarStatus::Paused } else { ProgressBarStatus::Normal }),
-                                    progress: Some((p * 100.0).round() as u64),
-                                },
-                                None => ProgressBarState { status: Some(ProgressBarStatus::None), progress: None },
-                            };
-                            let _ = w.set_progress_bar(state);
-                        }
-                    }
-
-                    // A conflict needs an answer: come out of the tray.
-                    let asking = snap.jobs.iter().any(|j| j.question.is_some());
-                    if asking && !asked {
-                        let h = handle.clone();
-                        let _ = handle.run_on_main_thread(move || bring_to_front(&h));
-                    }
-                    asked = asking;
-
-                    if let Some(report) = starts.observe(&snap) {
-                        on_copy_started(&handle, &report);
-                    }
-                    if let Some(report) = finished.observe(&snap) {
-                        on_copy_finished(&handle, &report);
-                    }
-
-                    let summary = Summary::of(&snap);
-                    let lang = i18n::get();
-                    if last_paused != Some(snap.paused) || last_lang != lang {
-                        if last_lang != lang {
-                            let _ = open_i.set_text(tr("Open Zcopier", "Apri Zcopier"));
-                            let _ = quit_i.set_text(tr("Exit", "Esci"));
-                        }
-                        last_paused = Some(snap.paused);
-                        last_lang = lang;
-                        let _ = pause_i.set_text(if snap.paused { tr("Resume queue", "Riprendi coda") } else { tr("Pause queue", "Pausa coda") });
-                    }
-                    let tip = match &summary {
-                        Some(s) => format!("Zcopier\n{}\n{}", s.title, s.subtitle),
-                        None => "Zcopier".to_string(),
-                    };
-                    if tip != last_tip {
-                        if let Some(t) = handle.tray_by_id(TRAY_ID) {
-                            let _ = t.set_tooltip(Some(tip.as_str()));
-                        }
-                        last_tip = tip;
-                    }
-
-                    // Mini chart for the taskbar thumbnail, refreshed once a second.
-                    match summary {
-                        Some(s) => {
-                            if !snap.paused {
-                                chart::push_sample(&mut samples, (s.progress, s.speed), 240);
-                            }
-                            if tick.is_multiple_of(4) {
-                                let data = chart::ChartData {
-                                    title: s.title,
-                                    subtitle: s.subtitle,
-                                    progress: s.progress,
-                                    paused: snap.paused,
-                                    samples: samples.clone(),
-                                };
-                                publish_chart(&handle, Some(data));
-                            }
-                        }
-                        None => {
-                            if !samples.is_empty() {
-                                samples.clear();
-                                publish_chart(&handle, None);
-                            }
-                        }
+                    let choices = handle.state::<AppState>().choices();
+                    for effect in observer.observe(&snap, choices) {
+                        carry_out(&handle, effect, &snap, &open_i, &pause_i, &quit_i);
                     }
                 }
             });

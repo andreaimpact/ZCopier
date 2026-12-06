@@ -1638,7 +1638,7 @@ function fakeQueueStatic() {
 
 function fakeInvokeRest(cmd) {
   if (cmd === "get_default_handler") return Promise.resolve(false);
-  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, onStart: "notify", onFinish: "notify", onFinishErrors: "open", presets: [
+  if (cmd === "get_settings") return Promise.resolve({ defaultConflict: "ask", maxParallel: 1, closeToTray: true, parallelByDisk: false, compact: false, startCompact: false, checkUpdates: true, language: "auto", theme: "auto", speedGraph: true, queueBar: "graph", onStart: "notify", onFinish: "notify", onFinishErrors: "open", presets: [
     { name: "Copy to Backup", kind: "copy", dest: "E:\\Backup", position: "now", visible: true },
     { name: "Move to 2026", kind: "move", dest: "D:\\Archive\\2026", position: "end", visible: true },
     { name: "Move to NAS photos", kind: "move", dest: "\\\\NAS\\photos\\Trips", position: "top", visible: true },

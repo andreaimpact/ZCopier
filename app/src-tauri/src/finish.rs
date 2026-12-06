@@ -176,11 +176,11 @@ pub fn notify(hwnd: isize, title: &str, text: &str, warning: bool) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use zcopier_core::model::{current_job, ConflictPolicy, FailureView, JobView, Phase, QueueCounts};
 
-    fn job(id: u64, status: JobStatus) -> JobView {
+    pub(crate) fn job(id: u64, status: JobStatus) -> JobView {
         JobView {
             id,
             name: String::new(),
@@ -218,7 +218,7 @@ mod tests {
         }
     }
 
-    fn snap(jobs: Vec<JobView>) -> QueueView {
+    pub(crate) fn snap(jobs: Vec<JobView>) -> QueueView {
         QueueView {
             version: 0,
             paused: false,
