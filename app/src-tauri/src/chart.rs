@@ -8,7 +8,7 @@
 /// One sample: progress in 0..=1 and speed in bytes per second.
 pub type Sample = (f64, f64);
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChartData {
     pub title: String,
     pub subtitle: String,
