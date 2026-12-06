@@ -945,9 +945,10 @@ mod tests {
             snap.counts,
             QueueCounts { unfinished: 3, waiting: 2, running: 1, ..Default::default() }
         );
+        // Cancel `a` while it waits, before pausing frees the slot it would take.
+        assert!(q.cancel(a));
         assert!(q.pause(running));
         assert_eq!(q.snapshot().current, Some(running), "a paused job is still the current one");
-        assert!(q.cancel(a));
         let counts = q.snapshot().counts;
         assert_eq!((counts.unfinished, counts.waiting, counts.paused, counts.cancelled), (2, 1, 1, 1));
         assert_eq!(counts.finished, 1);
