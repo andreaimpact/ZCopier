@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use zcopier_core::i18n::tr;
 
 /// Repository whose releases carry the installer (see .github/workflows/release.yml).
-pub const REPO: &str = "Impact-Spa/zcopier";
+pub const REPO: &str = "Impact-Spa/ZCopier";
 
 /// Where the repository lived before it moved to the organization. Asked when
 /// REPO does not answer yet (before the move), and accepted as installer source.
@@ -153,11 +153,11 @@ mod tests {
 
     #[test]
     fn installer_sources() {
-        assert!(is_release_download("https://github.com/Impact-Spa/zcopier/releases/download/v0.7.0/Zcopier-setup.exe"));
+        assert!(is_release_download("https://github.com/Impact-Spa/ZCopier/releases/download/v0.7.0/Zcopier-setup.exe"));
         assert!(is_release_download("https://github.com/impact-spa/zcopier/releases/download/v0.7.0/Zcopier-setup.exe"));
         assert!(is_release_download("https://github.com/andreaimpact/zcopier/releases/download/v0.6.2/Zcopier-setup.exe"));
         assert!(!is_release_download("https://github.com/someone/zcopier/releases/download/v0.7.0/Zcopier-setup.exe"));
-        assert!(!is_release_download("https://github.com/Impact-Spa/zcopier-evil/releases/download/v1/x.exe"));
+        assert!(!is_release_download("https://github.com/Impact-Spa/ZCopier-evil/releases/download/v1/x.exe"));
     }
 
     #[test]

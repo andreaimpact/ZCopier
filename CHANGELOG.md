@@ -6,7 +6,7 @@ follow [Semantic Versioning](https://semver.org/). See [RELEASING.md](RELEASING.
 
 ## [Unreleased]
 
-- Changed: "Check for updates" looks for releases at the repository's new address (Impact-Spa/zcopier) and still accepts installers from the old one (andreaimpact/zcopier), so updates keep working after the repository moves.
+- Changed: "Check for updates" looks for releases at the repository's new address (Impact-Spa/ZCopier) and still accepts installers from the old one (andreaimpact/zcopier), so updates keep working after the repository moves.
 
 ## [0.6.2] - 2026-12-06
 
